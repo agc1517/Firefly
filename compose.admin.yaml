@@ -1,0 +1,52 @@
+services:
+  admin:
+    build:
+      context: ./deploy/admin
+      args:
+        FIREFLY_UID: ${FIREFLY_UID:-1000}
+        FIREFLY_GID: ${FIREFLY_GID:-1000}
+    init: true
+    restart: unless-stopped
+    working_dir: /workspace
+    command: ["/bin/sh", "-ec", "pnpm install --frozen-lockfile; exec node admin/server.mjs"]
+    environment:
+      FIREFLY_ADMIN_HOST: 0.0.0.0
+      FIREFLY_ADMIN_PORT: "4322"
+      FIREFLY_ADMIN_ORIGIN: https://${FIREFLY_ADMIN_DOMAIN:?Set FIREFLY_ADMIN_DOMAIN}
+      FIREFLY_ADMIN_PASSWORD: ${FIREFLY_ADMIN_PASSWORD:?Set FIREFLY_ADMIN_PASSWORD}
+      FIREFLY_PUBLISH_DIR: /srv/firefly
+      npm_config_store_dir: /srv/pnpm
+    volumes:
+      - .:/workspace
+      - dependencies:/workspace/node_modules
+      - pnpm_store:/srv/pnpm
+      - releases:/srv/firefly
+    healthcheck:
+      test: ["CMD", "node", "--input-type=module", "-e", "const res = await fetch('http://127.0.0.1:4322/api/session'); process.exit(res.ok ? 0 : 1)"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 5m
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - admin
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      FIREFLY_BLOG_DOMAIN: ${FIREFLY_BLOG_DOMAIN:?Set FIREFLY_BLOG_DOMAIN}
+      FIREFLY_ADMIN_DOMAIN: ${FIREFLY_ADMIN_DOMAIN:?Set FIREFLY_ADMIN_DOMAIN}
+    volumes:
+      - ./deploy/admin/Caddyfile:/etc/caddy/Caddyfile:ro
+      - releases:/srv/firefly:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  dependencies:
+  pnpm_store:
+  releases:
+  caddy_data:
+  caddy_config:

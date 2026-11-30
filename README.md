@@ -88,7 +88,7 @@
 - [x] **亮暗色模式** - 支持亮色/暗色/跟随系统三种模式
 - [x] **导航栏自定义** - Logo、标题、链接全面自定义
 - [x] **壁纸模式切换** - 横幅壁纸、全屏壁纸、全屏透明壁纸、纯色背景
-- [x] **主题色自定义** - 360° 色相调节
+- [x] **主题色自定义** - RGB 颜色选择
 
 如果你有好用的功能和优化，请提交 [Pull Request](https://github.com/CuteLeaf/Firefly/pulls)
 
@@ -147,6 +147,10 @@
 
    [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/CuteLeaf/Firefly&project-name=Firefly&repository-name=Firefly)
    [![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/CuteLeaf/Firefly)
+
+### 自托管管理后台
+
+使用 Docker Compose 和 Caddy 在云服务器部署管理后台，通过浏览器修改常用配置、编辑 Markdown、上传图片和发布静态站点。参见[管理后台部署说明](deploy/admin/README.md)。
 
 ## 📖 配置说明
 

@@ -16,3 +16,14 @@ export type FriendsPageConfig = {
 	showComment?: boolean; // 是否显示评论区，默认 true
 	randomizeSort?: boolean; // 是否打乱排序，如果为 true，将忽略 weight，随机排序
 };
+
+export type FriendsExchangeConfig = {
+	site: {
+		name: string;
+		desc: string;
+		url: string;
+		avatar: string;
+		email: string;
+	};
+	notes: { title: string; content: string }[];
+};

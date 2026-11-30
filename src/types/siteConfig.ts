@@ -39,7 +39,7 @@ export type SiteConfig = {
 	lang: "en" | "zh_CN" | "zh_TW" | "ja" | "ru" | "ko" | "es";
 
 	themeColor: {
-		hue: number;
+		rgb: readonly [red: number, green: number, blue: number];
 		defaultMode?: LIGHT_DARK_MODE; // 默认模式：浅色、深色或跟随系统
 	};
 
@@ -50,7 +50,7 @@ export type SiteConfig = {
 	card: {
 		// 是否开启卡片边框和阴影立体效果
 		border: boolean;
-		// 是否让卡片风格跟随主题色相
+		// 是否让卡片风格跟随主题色
 		followTheme?: boolean;
 	};
 

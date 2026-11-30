@@ -68,8 +68,8 @@ export const siteConfig: SiteConfig = {
 
 	// 主题色
 	themeColor: {
-		// 主题色的默认色相，范围从 0 到 360。例如：红色：0，青色：200，蓝绿色：250，粉色：345
-		hue: 165,
+		// 默认主题色 [红, 绿, 蓝]，每个通道为 0–255 的整数。
+		rgb: [34, 185, 136],
 		// 默认模式："light" 亮色，"dark" 暗色，"system" 跟随系统
 		defaultMode: "system",
 	},
@@ -83,7 +83,7 @@ export const siteConfig: SiteConfig = {
 	card: {
 		// 是否开启卡片边框和阴影，开启后让网站更有立体感
 		border: true,
-		// 是否让卡片风格跟随主题色相
+		// 是否让卡片风格跟随主题色
 		followTheme: true,
 	},
 

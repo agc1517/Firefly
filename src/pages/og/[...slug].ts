@@ -6,6 +6,7 @@ import type { FontDetails } from "takumi-js";
 import { ImageResponse } from "takumi-js/response";
 import { profileConfig } from "@/config/profileConfig";
 import { siteConfig } from "@/config/siteConfig";
+import { tintRgb } from "@/utils/theme-color";
 import { removeFileExtension } from "@/utils/url-utils";
 
 export const prerender = true;
@@ -227,11 +228,11 @@ export async function GET({
 		iconPath = (pngFavicon ?? siteConfig.favicon[0]).src;
 	}
 
-	const hue = siteConfig.themeColor.hue;
-	const primaryColor = `hsl(${hue}, 90%, 65%)`;
-	const textColor = "hsl(0, 0%, 95%)";
-	const subtleTextColor = `hsl(${hue}, 10%, 75%)`;
-	const backgroundColor = `hsl(${hue}, 15%, 12%)`;
+	const rgb = siteConfig.themeColor.rgb;
+	const primaryColor = tintRgb(rgb, 255, 0.74);
+	const textColor = "#f2f2f2";
+	const subtleTextColor = tintRgb(rgb, 192, 0.13);
+	const backgroundColor = tintRgb(rgb, 22, 0.08);
 
 	const pubDate = post.data.published.toLocaleDateString("en-US", {
 		year: "numeric",

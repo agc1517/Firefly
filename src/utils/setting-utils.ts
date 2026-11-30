@@ -21,6 +21,7 @@ import {
 	siteConfig,
 } from "../config";
 import { isHomePage as checkIsHomePage } from "./layout-utils";
+import { rgbToHex } from "./theme-color";
 
 // Declare global functions
 declare global {
@@ -30,14 +31,12 @@ declare global {
 	}
 }
 
-export function getDefaultHue(): number {
-	const fallback = "250";
-	// 检查是否在浏览器环境中
-	if (typeof document === "undefined") {
-		return Number.parseInt(fallback, 10);
-	}
-	const configCarrier = document.getElementById("config-carrier");
-	return Number.parseInt(configCarrier?.dataset.hue || fallback, 10);
+export function getDefaultThemeColor(): string {
+	const fallback = rgbToHex(siteConfig.themeColor.rgb);
+	if (typeof document === "undefined") return fallback;
+	return (
+		document.getElementById("config-carrier")?.dataset.themeColor || fallback
+	);
 }
 
 export function getDefaultTheme(): LIGHT_DARK_MODE {
@@ -64,30 +63,21 @@ export function resolveTheme(theme: LIGHT_DARK_MODE): LIGHT_DARK_MODE {
 	return theme;
 }
 
-export function getHue(): number {
-	// 先检查全局对象
-	if (typeof window === "undefined" || !window.localStorage) {
-		return getDefaultHue();
-	}
-	const stored = localStorage.getItem("hue");
-	return stored ? Number.parseInt(stored, 10) : getDefaultHue();
+export function getThemeColor(): string {
+	const stored =
+		typeof window === "undefined"
+			? null
+			: window.localStorage?.getItem("themeColor");
+	return stored && /^#[0-9a-f]{6}$/i.test(stored)
+		? stored.toLowerCase()
+		: getDefaultThemeColor();
 }
 
-export function setHue(hue: number): void {
-	// 先检查是否在浏览器环境
-	if (
-		typeof window === "undefined" ||
-		!window.localStorage ||
-		typeof document === "undefined"
-	) {
-		return;
-	}
-	localStorage.setItem("hue", String(hue));
-	const r = document.querySelector(":root") as HTMLElement;
-	if (!r) {
-		return;
-	}
-	r.style.setProperty("--hue", String(hue));
+export function setThemeColor(color: string): void {
+	if (typeof document === "undefined" || !/^#[0-9a-f]{6}$/i.test(color)) return;
+	if (color === getDefaultThemeColor()) localStorage.removeItem("themeColor");
+	else localStorage.setItem("themeColor", color);
+	document.documentElement.style.setProperty("--theme-color", color);
 }
 
 export function applyThemeToDocument(theme: LIGHT_DARK_MODE): void {
@@ -951,8 +941,8 @@ export function setCardFollowThemeEnabled(enabled: boolean): void {
 	}
 	localStorage.setItem("cardFollowThemeEnabled", String(enabled));
 	if (enabled) {
-		document.body.classList.add("card-follow-theme-hue");
+		document.body.classList.add("card-follow-theme");
 	} else {
-		document.body.classList.remove("card-follow-theme-hue");
+		document.body.classList.remove("card-follow-theme");
 	}
 }

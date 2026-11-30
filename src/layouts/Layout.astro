@@ -38,6 +38,7 @@ import { isHomePage } from "@/utils/layout-utils";
 import { getAuthorAvatarUrl, getSiteLogo } from "@/utils/schema-image";
 import { buildSiteGraph, toAbsoluteUrl } from "@/utils/schema-utils";
 import { getOgLocale } from "@/utils/site-config-utils";
+import { rgbToHex, tintRgb } from "@/utils/theme-color";
 import { getCanonicalUrl, url } from "@/utils/url-utils";
 
 import "@/styles/main.css";
@@ -78,7 +79,9 @@ const isHomePageCheck = isHomePage(Astro.url.pathname);
 
 // defines global css variables
 // why doing this in Layout instead of GlobalStyles: https://github.com/withastro/astro/issues/6728#issuecomment-1502203757
-const configHue = siteConfig.themeColor.hue;
+const configColor = rgbToHex(siteConfig.themeColor.rgb);
+const lightChrome = tintRgb(siteConfig.themeColor.rgb, 255, 0.07);
+const darkChrome = tintRgb(siteConfig.themeColor.rgb, 18, 0.04);
 
 // 获取导航栏透明模式配置（banner 模式专属）
 const navbarTransparentMode =
@@ -255,7 +258,7 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
 
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="generator" content={Astro.generator} />
-    <meta name="theme-color" content={`hsl(${siteConfig.themeColor.hue} 12% 96%)`} />
+    <meta name="theme-color" content={lightChrome} />
     {
       favicons.map((favicon) => (
         <link
@@ -346,7 +349,9 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
       is:inline
       define:vars={{
         PAGE_WIDTH,
-        configHue,
+        configColor,
+        lightChrome,
+        darkChrome,
         defaultMode: siteConfig.themeColor.defaultMode ?? "light",
         defaultWallpaperMode: backgroundWallpaper.mode,
         isWallpaperSwitchable:
@@ -399,12 +404,24 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
         isDark ? darkTheme : lightTheme
       );
 
-      // Load the hue from local storage
-      const hue = localStorage.getItem("hue") || configHue;
-      document.documentElement.style.setProperty("--hue", hue);
+      let color = localStorage.getItem("themeColor");
+      const legacyHue = localStorage.getItem("hue");
+      // The old panel stored its default (165) even if the visitor never picked a color.
+      if (!color && legacyHue && /^\d{1,3}$/.test(legacyHue) && +legacyHue <= 360 && +legacyHue !== 165) {
+        const context = document.createElement("canvas").getContext("2d");
+        if (context) {
+          context.fillStyle = `oklch(0.70 0.14 ${legacyHue})`;
+          context.fillRect(0, 0, 1, 1);
+          const channels = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+          color = "#" + channels.map((channel) => channel.toString(16).padStart(2, "0")).join("");
+          localStorage.setItem("themeColor", color);
+        }
+      }
+      if (legacyHue !== null) localStorage.removeItem("hue");
+      document.documentElement.style.setProperty("--theme-color", /^#[0-9a-f]{6}$/i.test(color || "") ? color : configColor);
       // 首帧先匹配深浅背景，BrowserChrome 随后同步实际计算后的主题底色。
       const browserThemeMeta = document.querySelector('meta[name="theme-color"]');
-      if (browserThemeMeta) browserThemeMeta.setAttribute("content", `hsl(${hue} 12% ${document.documentElement.classList.contains("dark") ? "10%" : "96%"})`);
+      if (browserThemeMeta) browserThemeMeta.setAttribute("content", isDark ? darkChrome : lightChrome);
 
       // 设置卡片透明度（全屏透明模式下使用），优先使用用户自定义值
       const storedCardOpacity = localStorage.getItem("overlayCardOpacity");
@@ -483,7 +500,7 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
     </script>
     <style
       define:vars={{
-        configHue,
+        "config-theme-color": configColor,
         "page-width": `${siteConfig.pageWidth ?? PAGE_WIDTH}rem`,
         "navbar-panel-blur": `${navbarPanelBlur}px`,
         "banner-height-home": `${BANNER_HEIGHT_HOME}vh`,
@@ -552,8 +569,8 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
 
         stored = localStorage.getItem("cardFollowThemeEnabled");
         var follow = stored !== null ? stored === "true" : defaultFollowTheme;
-        if (follow) document.body.classList.add("card-follow-theme-hue");
-        else document.body.classList.remove("card-follow-theme-hue");
+        if (follow) document.body.classList.add("card-follow-theme");
+        else document.body.classList.remove("card-follow-theme");
       })();
     </script>
 

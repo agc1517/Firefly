@@ -76,5 +76,6 @@ import { profileConfig } from "@/config/profileConfig";
 - 所有配置文件均可通过 `index.ts` 统一导入
 - 每个配置文件对应 `types/` 目录下的独立类型定义文件
 - `siteConfig.ts` 只保留站点核心信息，不聚合其他模块配置
+- 主题色用 `themeColor.rgb` 设置。填写 `[红, 绿, 蓝]` 三个 `0–255` 的整数，例如 `rgb: [34, 185, 136]`。
 - `navBarConfig.ts` 底部的 `LinkPresets` 可自由自定义导航栏链接的名称、图标和 URL
 - `displaySettingsConfig.ts` 的视图设置面板默认关闭，除了修改配置里的 `enable`，也可以在部署平台（Vercel / Cloudflare 等）设置环境变量 `PUBLIC_DISPLAY_SETTINGS=true` 开启，无需改动配置文件；环境变量优先级更高，取值 `true/1/on/yes` 开启、`false/0/off/no` 关闭

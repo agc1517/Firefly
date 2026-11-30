@@ -169,7 +169,7 @@ test("all code panels remain readable without JavaScript and in print", async ({
 		await expect(panel).toBeVisible();
 });
 
-test("tabs follow Firefly's theme hue in light and dark mode", async ({
+test("tabs follow Firefly's theme color in light and dark mode", async ({
 	page,
 }) => {
 	await page.goto(article);
@@ -178,7 +178,7 @@ test("tabs follow Firefly's theme hue in light and dark mode", async ({
 	for (const dark of [false, true]) {
 		await page.evaluate((dark) => {
 			document.documentElement.classList.toggle("dark", dark);
-			document.documentElement.style.setProperty("--hue", "280");
+			document.documentElement.style.setProperty("--theme-color", "#793fbd");
 		}, dark);
 		await expect
 			.poll(async () => {

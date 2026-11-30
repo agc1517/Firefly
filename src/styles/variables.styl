@@ -3,30 +3,42 @@
   --radius-large: 1rem
   --content-delay: 150ms
 
+/* RGB 基色与中性色混合，形成不同亮度的界面配色。 */
+theme-tone(neutral, weight)
+  return unquote(s("color-mix(in oklab, var(--theme-color) %s, oklch(%s 0 0))", weight, neutral))
+
 /* ===== 主题相关变量 ===== */
 :root
-  --primary: oklch(0.70 0.14 var(--hue))
-  --page-bg: oklch(0.95 0.01 var(--hue))
+  --theme-color: var(--config-theme-color, #22b988)
+  --primary: var(--theme-color)
+  --page-bg: theme-tone(0.97, 7%)
   --card-bg: white
   --card-bg-transparent: unquote("rgb(255 255 255 / var(--card-transparent-opacity, 0.6))")
   
-  --btn-content: oklch(0.55 0.12 var(--hue))
-  --btn-regular-bg: oklch(0.95 0.025 var(--hue))
-  --btn-regular-bg-hover: oklch(0.9 0.05 var(--hue))
-  --btn-regular-bg-active: oklch(0.85 0.08 var(--hue))
+  --btn-content: theme-tone(0.00, 86%)
+  --btn-regular-bg: theme-tone(1.00, 18%)
+  --btn-regular-bg-hover: theme-tone(1.00, 36%)
+  --btn-regular-bg-active: theme-tone(1.00, 57%)
   
-  --btn-plain-bg-hover: oklch(0.95 0.025 var(--hue))
-  --btn-plain-bg-active: oklch(0.98 0.01 var(--hue))
+  --btn-plain-bg-hover: theme-tone(1.00, 18%)
+  --btn-plain-bg-active: theme-tone(1.00, 7%)
   
-  --btn-card-bg-hover: oklch(0.98 0.005 var(--hue))
-  --btn-card-bg-active: oklch(0.9 0.03 var(--hue))
+  --btn-card-bg-hover: theme-tone(0.99, 4%)
+  --btn-card-bg-active: theme-tone(0.95, 21%)
   
+  --archive-marker: theme-tone(0.39, 36%)
+  --archive-count: var(--btn-regular-bg)
+  --switch-track: theme-tone(0.43, 7%)
+  --switch-track-hover: theme-tone(0.48, 7%)
+  --switch-track-active: theme-tone(0.54, 7%)
+  --switch-track-on: unquote("color-mix(in oklab, var(--theme-color) 83%, white)")
+
   --enter-btn-bg: var(--btn-regular-bg)
   --enter-btn-bg-hover: var(--btn-regular-bg-hover)
   --enter-btn-bg-active: var(--btn-regular-bg-active)
   
-  --deep-text: oklch(0.25 0.02 var(--hue))
-  --title-active: oklch(0.6 0.1 var(--hue))
+  --deep-text: theme-tone(0.18, 14%)
+  --title-active: theme-tone(0.36, 71%)
   
   --line-divider: rgba(0, 0, 0, 0.08)
   --line-color: rgba(0, 0, 0, 0.1)
@@ -35,16 +47,16 @@
   
   --inline-code-bg: var(--btn-regular-bg)
   --inline-code-color: var(--btn-content)
-  --muted: oklch(0.93 0.015 var(--hue))
-  --selection-bg: oklch(0.90 0.05 var(--hue))
-  --codeblock-bg: oklch(0.17 0.015 var(--hue))
-  --codeblock-topbar-bg: oklch(0.3 0.02 var(--hue))
+  --muted: theme-tone(0.96, 11%)
+  --selection-bg: theme-tone(1.00, 36%)
+  --codeblock-bg: theme-tone(0.10, 11%)
+  --codeblock-topbar-bg: theme-tone(0.23, 14%)
   
   --license-block-bg: rgba(0, 0, 0, 0.03)
   
-  --link-underline: oklch(0.93 0.04 var(--hue))
-  --link-hover: oklch(0.95 0.025 var(--hue))
-  --link-active: oklch(0.90 0.05 var(--hue))
+  --link-underline: theme-tone(1.00, 29%)
+  --link-hover: theme-tone(1.00, 18%)
+  --link-active: theme-tone(1.00, 36%)
   
   --float-panel-bg: white
   
@@ -70,62 +82,65 @@
   --admonitions-color-caution: oklch(0.6 0.2 25)
   
   /* TOC相关变量 */
-  --toc-badge-bg: oklch(0.9 0.045 var(--hue))
-  --toc-btn-hover: oklch(0.92 0.05 var(--hue))
-  --toc-btn-active: oklch(0.90 0.06 var(--hue))
-  --toc-indicator-bg: oklch(0.92 0.015 var(--hue))
+  --toc-badge-bg: theme-tone(0.99, 32%)
+  --toc-btn-hover: theme-tone(1.00, 36%)
+  --toc-btn-active: theme-tone(1.00, 43%)
+  --toc-indicator-bg: theme-tone(0.95, 11%)
   --toc-width: calc((100vw - var(--page-width)) / 2 - 1rem)
-  --toc-item-active: oklch(0.70 0.13 var(--hue))
+  --toc-item-active: theme-tone(0.70, 93%)
 
   /* Live2D 消息框变量 */
-  --l2d-msg-bg: oklch(0.7 0.14 var(--hue))
+  --l2d-msg-bg: var(--primary)
 
-  /* 主题色选择条渐变 */
-  --color-selection-bar: linear-gradient(to right, oklch(0.80 0.10 0), oklch(0.80 0.10 30), oklch(0.80 0.10 60), oklch(0.80 0.10 90), oklch(0.80 0.10 120), oklch(0.80 0.10 150), oklch(0.80 0.10 180), oklch(0.80 0.10 210), oklch(0.80 0.10 240), oklch(0.80 0.10 270), oklch(0.80 0.10 300), oklch(0.80 0.10 330), oklch(0.80 0.10 360))
 
-/* 卡片风格跟随主题色相 */
-:root:not(.dark) body.card-follow-theme-hue
-  --card-bg: oklch(1 0.01 var(--hue))
+/* 卡片风格跟随主题色 */
+:root:not(.dark) body.card-follow-theme
+  --card-bg: theme-tone(1.00, 7%)
 
 /* 暗色主题变量 */
 :root.dark
-  --primary: oklch(0.75 0.14 var(--hue))
-  --page-bg: oklch(0.16 0.014 var(--hue))
-  --card-bg: oklch(0.23 0.015 var(--hue))
+  --primary: unquote("color-mix(in oklab, var(--theme-color) 83%, white)")
+  --page-bg: theme-tone(0.10, 10%)
+  --card-bg: theme-tone(0.17, 11%)
   --card-bg-transparent: unquote("rgb(23 23 23 / var(--card-transparent-opacity, 0.6))")
 
   /* 导航栏玻璃高光与发丝线（暗色） */
   --navbar-glass-highlight: rgba(255, 255, 255, 0.06)
   --navbar-glass-hairline: rgba(255, 255, 255, 0.10)
 
-  --btn-content: oklch(0.75 0.1 var(--hue))
-  --btn-regular-bg: oklch(0.33 0.035 var(--hue))
-  --btn-regular-bg-hover: oklch(0.38 0.04 var(--hue))
-  --btn-regular-bg-active: oklch(0.43 0.045 var(--hue))
+  --btn-content: theme-tone(0.87, 71%)
+  --btn-regular-bg: theme-tone(0.21, 25%)
+  --btn-regular-bg-hover: theme-tone(0.25, 29%)
+  --btn-regular-bg-active: theme-tone(0.30, 32%)
   
-  --btn-plain-bg-hover: oklch(0.30 0.035 var(--hue))
-  --btn-plain-bg-active: oklch(0.27 0.025 var(--hue))
+  --btn-plain-bg-hover: theme-tone(0.17, 25%)
+  --btn-plain-bg-active: theme-tone(0.18, 18%)
   
-  --btn-card-bg-hover: oklch(0.3 0.03 var(--hue))
-  --btn-card-bg-active: oklch(0.35 0.035 var(--hue))
+  --btn-card-bg-hover: theme-tone(0.19, 21%)
+  --btn-card-bg-active: theme-tone(0.23, 25%)
   
   --line-divider: rgba(255, 255, 255, 0.08)
   --line-color: rgba(255, 255, 255, 0.1)
   --meta-divider: rgba(255, 255, 255, 0.2)
   --content-meta: rgba(255, 255, 255, 0.6)
   
-  --muted: oklch(0.25 0.015 var(--hue))
-  --selection-bg: oklch(0.40 0.08 var(--hue))
-  --codeblock-bg: oklch(0.17 0.015 var(--hue))
-  --codeblock-topbar-bg: oklch(0.12 0.015 var(--hue))
+  --muted: theme-tone(0.19, 11%)
+  --selection-bg: theme-tone(0.00, 57%)
+  --codeblock-bg: theme-tone(0.10, 11%)
+  --codeblock-topbar-bg: theme-tone(0.05, 11%)
   
+  --archive-count: theme-tone(0.15, 18%)
+  --switch-track: theme-tone(0.23, 14%)
+  --switch-track-hover: theme-tone(0.26, 21%)
+  --switch-track-active: theme-tone(0.32, 21%)
+
   --license-block-bg: var(--codeblock-bg)
   
-  --link-underline: oklch(0.40 0.08 var(--hue))
-  --link-hover: oklch(0.40 0.08 var(--hue))
-  --link-active: oklch(0.35 0.07 var(--hue))
+  --link-underline: theme-tone(0.00, 57%)
+  --link-hover: theme-tone(0.00, 57%)
+  --link-active: theme-tone(0.00, 50%)
   
-  --float-panel-bg: oklch(0.19 0.015 var(--hue))
+  --float-panel-bg: theme-tone(0.13, 11%)
   
   --scrollbar-bg: var(--scrollbar-bg-dark)
   --scrollbar-bg-hover: var(--scrollbar-bg-hover-dark)
@@ -142,16 +157,14 @@
   
   /* TOC相关变量 - 暗色主题 */
   --toc-badge-bg: var(--btn-regular-bg)
-  --toc-btn-hover: oklch(0.28 0.04 var(--hue))
-  --toc-btn-active: oklch(0.32 0.05 var(--hue))
-  --toc-indicator-bg: oklch(0.28 0.04 var(--hue))
-  --toc-item-active: oklch(0.35 0.07 var(--hue))
+  --toc-btn-hover: theme-tone(0.11, 29%)
+  --toc-btn-active: theme-tone(0.11, 36%)
+  --toc-indicator-bg: theme-tone(0.11, 29%)
+  --toc-item-active: theme-tone(0.00, 50%)
 
   /* Live2D 消息框变量 - 暗色主题 */
-  --l2d-msg-bg: oklch(0.35 0.08 var(--hue))
+  --l2d-msg-bg: theme-tone(0.00, 57%)
 
-  /* 主题色选择条渐变 - 暗色主题 */
-  --color-selection-bar: linear-gradient(to right, oklch(0.70 0.10 0), oklch(0.70 0.10 30), oklch(0.70 0.10 60), oklch(0.70 0.10 90), oklch(0.70 0.10 120), oklch(0.70 0.10 150), oklch(0.70 0.10 180), oklch(0.70 0.10 210), oklch(0.70 0.10 240), oklch(0.70 0.10 270), oklch(0.70 0.10 300), oklch(0.70 0.10 330), oklch(0.70 0.10 360))
 
 /* ===== 响应式断点变量 ===== */
 :root

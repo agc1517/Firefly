@@ -14,13 +14,13 @@ import {
 	getDefaultCardFollowThemeEnabled,
 	getDefaultFullscreenLayout,
 	getDefaultGradientEnabled,
-	getDefaultHue,
+	getDefaultThemeColor,
 	getDefaultOverlayBlur,
 	getDefaultOverlayCardOpacity,
 	getDefaultOverlayOpacity,
 	getDefaultSakuraEnabled,
 	getDefaultWavesEnabled,
-	getHue,
+	getThemeColor,
 	getStoredBannerCarouselEnabled,
 	getStoredBannerTitleEnabled,
 	getStoredCardBorderEnabled,
@@ -39,7 +39,7 @@ import {
 	setCardFollowThemeEnabled,
 	setFullscreenLayout,
 	setGradientEnabled,
-	setHue,
+	setThemeColor,
 	setOverlayBlur,
 	setOverlayCardOpacity,
 	setOverlayOpacity,
@@ -71,8 +71,8 @@ type OverlaySliderItem = {
 
 type TabKey = "appearance" | "wallpaper" | "effects";
 
-let hue = $state(getHue());
-const defaultHue = getDefaultHue();
+let themeColor = $state(getThemeColor());
+const defaultThemeColor = getDefaultThemeColor();
 let wallpaperMode: WALLPAPER_MODE = $state(backgroundWallpaper.mode);
 const defaultWallpaperMode = backgroundWallpaper.mode;
 let fullscreenLayout: FullscreenWallpaperLayout = $state(
@@ -319,9 +319,9 @@ let hasVisibleOverlaySlider = $derived(
 	overlaySliderItems.some((item) => item.enabled),
 );
 
-function resetHue() {
-	hue = getDefaultHue();
-	requestAnimationFrame(refreshAllRangeProgress);
+function changeThemeColor(color: string) {
+	themeColor = color;
+	setThemeColor(color);
 }
 
 function resetWallpaperMode() {
@@ -626,12 +626,6 @@ onMount(() => {
 });
 
 $effect(() => {
-	if (hue || hue === 0) {
-		setHue(hue);
-	}
-});
-
-$effect(() => {
 	if (wallpaperMode === WALLPAPER_OVERLAY) {
 		if (isOverlayOpacitySwitchable) {
 			setOverlayOpacity(overlayOpacity);
@@ -689,21 +683,17 @@ $effect(() => {
 			<div class="section-title">
 				{i18n(I18nKey.themeColor)}
 				<button aria-label="Reset to Default" class="btn-regular rounded-md active:scale-90"
-						class:opacity-0={hue === defaultHue} class:pointer-events-none={hue === defaultHue}
-						disabled={hue === defaultHue} aria-hidden={hue === defaultHue ? "true" : undefined} onclick={resetHue}>
+						class:opacity-0={themeColor === defaultThemeColor} class:pointer-events-none={themeColor === defaultThemeColor}
+						disabled={themeColor === defaultThemeColor} aria-hidden={themeColor === defaultThemeColor ? "true" : undefined}
+						onclick={() => changeThemeColor(defaultThemeColor)}>
 					<div class="text-(--btn-content)">
 						<Icon icon="fa7-solid:arrow-rotate-left" class="text-[0.75rem]"></Icon>
 					</div>
 				</button>
-				<div id="hueValue" class="transition bg-(--btn-regular-bg) rounded-md flex justify-center
-				font-bold items-center text-(--btn-content)">
-					{hue}
-				</div>
+				<span class="ml-auto rounded-md bg-(--btn-regular-bg) px-2 py-1 font-mono text-xs text-(--btn-content)">{themeColor}</span>
 			</div>
-			<div class="hue-slider-shell w-full h-6 px-1 bg-[oklch(0.80_0.10_0)] dark:bg-[oklch(0.70_0.10_0)] rounded-md select-none">
-				<input aria-label={i18n(I18nKey.themeColor)} type="range" min="0" max="360" bind:value={hue}
-					   class="slider" id="colorSlider" step="5" style="width: 100%">
-			</div>
+			<input aria-label={i18n(I18nKey.themeColor)} type="color" value={themeColor}
+				class="theme-color-picker" oninput={(event) => changeThemeColor(event.currentTarget.value)} />
 		</div>
 		{/if}
 

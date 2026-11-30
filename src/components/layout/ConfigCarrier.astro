@@ -1,11 +1,12 @@
 ---
 import { backgroundWallpaper, siteConfig } from "@/config";
+import { rgbToHex } from "@/utils/theme-color";
 ---
 
 <!-- 全局配置载体 -->
 <div
   id="config-carrier"
-  data-hue={siteConfig.themeColor.hue}
+  data-theme-color={rgbToHex(siteConfig.themeColor.rgb)}
   data-wallpaper-mode={backgroundWallpaper.mode}
 >
 </div>
