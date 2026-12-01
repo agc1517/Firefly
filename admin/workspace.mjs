@@ -10,10 +10,29 @@ import {
 	unlink,
 	writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
+import matter from "gray-matter";
 import sharp from "sharp";
 import ts from "typescript";
-import { advancedGroups, privateField } from "./config-catalog.mjs";
+import {
+	advancedGroups,
+	configRecordLabels,
+	configRecordOptions,
+	describeConfig,
+	privateField,
+} from "./config-catalog.mjs";
+
+// Use the same frontmatter parser as Astro's content loader.
+const requireFromAstro = createRequire(
+	import.meta.resolve("astro/package.json"),
+);
+const { parseFrontmatter } = requireFromAstro(
+	"@astrojs/internal-helpers/frontmatter",
+);
+const { parseDocument: parseYamlDocument } = createRequire(
+	requireFromAstro.resolve("@astrojs/internal-helpers/yaml"),
+)("yaml");
 
 export class RequestError extends Error {
 	constructor(status, message) {
@@ -40,8 +59,13 @@ const collections = {
 	},
 	posts: { dir: "src/content/posts", extensions: [".md", ".mdx"] },
 	dynamic: { dir: "src/content/dynamic", extensions: [".md"] },
+	projects: { dir: "src/content/projects", extensions: [".md", ".mdx"] },
 	media: {
 		dir: "public/assets/uploads",
+		extensions: [".avif", ".gif", ".jpeg", ".jpg", ".png", ".webp"],
+	},
+	"album-photo": {
+		dir: "public/gallery",
 		extensions: [".avif", ".gif", ".jpeg", ".jpg", ".png", ".webp"],
 	},
 };
@@ -151,8 +175,8 @@ const groups = {
 			field("booknav", "书签导航"),
 			field("bilibili", "哔哩哔哩追番"),
 			field("bangumi", "番组计划"),
-			field("vndb", "VNDB"),
-			field("mal", "MyAnimeList"),
+			field("vndb", "VNDB 收藏"),
+			field("mal", "MyAnimeList 收藏"),
 			field("sponsor", "打赏"),
 		],
 	},
@@ -241,6 +265,15 @@ function isManagedSegment(value) {
 	);
 }
 
+function isAlbumFileName(name) {
+	return (
+		name.length <= 160 &&
+		!/[<>:"/\\|?*\p{Cc}]/u.test(name) &&
+		!/^[. ]|[. ]$/.test(name) &&
+		!reserved.test(name)
+	);
+}
+
 function fileSegments(name, collection) {
 	if (typeof name !== "string" || name.length > 400) {
 		throw new RequestError(400, "文件名无效。");
@@ -250,7 +283,11 @@ function fileSegments(name, collection) {
 	const segments = name.split("/");
 	if (
 		segments.length > 8 ||
-		!segments.every(isManagedSegment) ||
+		!segments.every((segment, index) =>
+			collection === collections["album-photo"] && index === segments.length - 1
+				? isAlbumFileName(segment)
+				: isManagedSegment(segment),
+		) ||
 		!collection.extensions.includes(path.extname(name).toLowerCase())
 	) {
 		throw new RequestError(400, "文件名或文件类型不受支持。");
@@ -326,11 +363,20 @@ export async function listFiles(root, kind) {
 			) {
 				const stat = await info(absolute);
 				if (!stat?.isFile()) continue;
+				let project;
+				if (kind === "projects" && stat.size <= fileLimit) {
+					project = projectDetails(await readText(absolute, stat));
+				}
 				files.push({
 					name: relative,
 					size: stat.size,
 					modified: stat.mtime.toISOString(),
 					...(kind === "media" && { url: mediaUrl(relative) }),
+					...(project && {
+						title: project.title,
+						draft: project.draft,
+						status: project.status,
+					}),
 				});
 			}
 		}
@@ -347,18 +393,274 @@ export async function getDocument(root, kind, name) {
 	if (kind === "media" || kind === "audio")
 		throw new RequestError(400, "此文件属于素材。");
 	const { file, entry } = await managedFile(root, kind, name);
-	const content = await readText(file, entry);
+	return documentResult(kind, name, await readText(file, entry));
+}
+
+function documentResult(kind, name, content) {
+	const readOnly = name.toLowerCase().endsWith(".mdx");
 	return {
 		name,
 		content,
 		revision: version(content),
-		readOnly: name.toLowerCase().endsWith(".mdx"),
+		readOnly,
+		...(kind === "projects" &&
+			!readOnly && { project: projectDetails(content, true) }),
 	};
 }
 
 async function verifyRevision(file, entry, revision) {
-	if (version(await readText(file, entry)) !== revision) {
+	const content = await readText(file, entry);
+	if (version(content) !== revision) {
 		throw new RequestError(409, "文件已有新版本，请重新打开后再保存。");
+	}
+	return content;
+}
+
+const frontmatterOpening = /^(?:\uFEFF?|\s*\n)(---|\+\+\+)/;
+
+function isPublishedDate(value) {
+	return value instanceof Date && Number.isFinite(value.getTime());
+}
+
+const projectStrings = {
+	title: "项目名称",
+	description: "项目简介",
+	image: "封面地址",
+	status: "项目状态",
+	lang: "页面语言",
+	slug: "自定义链接路径",
+};
+
+function projectDetails(content, forEditor = false) {
+	try {
+		const parsed = parseFrontmatter(content);
+		if (
+			forEditor &&
+			parsed.rawFrontmatter &&
+			frontmatterOpening.exec(content)?.[1] !== "---"
+		)
+			return null;
+		const details = parsed.frontmatter;
+		return {
+			...Object.fromEntries(
+				Object.keys(projectStrings).map((key) => [
+					key,
+					typeof details[key] === "string" ? details[key] : "",
+				]),
+			),
+			published: isPublishedDate(details.published)
+				? details.published.toISOString().slice(0, 10)
+				: "",
+			draft: details.draft === true,
+			order: Number.isFinite(details.order) ? details.order : null,
+			tags: Array.isArray(details.tags)
+				? details.tags.filter((tag) => typeof tag === "string")
+				: [],
+			link: Array.isArray(details.link)
+				? details.link.map((item) => ({
+						label: typeof item?.label === "string" ? item.label : "",
+						icon: typeof item?.icon === "string" ? item.icon : "",
+						value: typeof item?.value === "string" ? item.value : "",
+					}))
+				: [],
+		};
+	} catch {
+		return null;
+	}
+}
+
+function validateProject(frontmatter) {
+	if (typeof frontmatter.title !== "string" || !frontmatter.title.trim())
+		throw new RequestError(400, "请填写项目名称。");
+	if (!isPublishedDate(frontmatter.published))
+		throw new RequestError(
+			400,
+			"请输入有效的项目发布日期，格式为 YYYY-MM-DD。",
+		);
+	for (const [key, label] of Object.entries(projectStrings)) {
+		if (Object.hasOwn(frontmatter, key) && typeof frontmatter[key] !== "string")
+			throw new RequestError(400, `${label}需要填写文字。`);
+	}
+	if (
+		Object.hasOwn(frontmatter, "draft") &&
+		typeof frontmatter.draft !== "boolean"
+	)
+		throw new RequestError(400, "草稿状态需要设为开启或关闭。");
+	if (
+		Object.hasOwn(frontmatter, "order") &&
+		!Number.isFinite(frontmatter.order)
+	)
+		throw new RequestError(400, "排序权重需要填写数字。");
+	if (
+		Object.hasOwn(frontmatter, "tags") &&
+		(!Array.isArray(frontmatter.tags) ||
+			frontmatter.tags.some((tag) => typeof tag !== "string"))
+	)
+		throw new RequestError(400, "项目标签需要填写为文字列表。");
+	if (
+		Object.hasOwn(frontmatter, "link") &&
+		(!Array.isArray(frontmatter.link) ||
+			!frontmatter.link.every(
+				(item) =>
+					typeof item?.label === "string" &&
+					typeof item?.value === "string" &&
+					(!Object.hasOwn(item, "icon") || typeof item.icon === "string"),
+			))
+	)
+		throw new RequestError(400, "请检查项目链接的显示文字、地址和图标。");
+}
+
+function normalizeProject(content, project) {
+	try {
+		const original = parseFrontmatter(content);
+		let updated = content;
+		if (project !== undefined) {
+			if (!project || typeof project !== "object" || Array.isArray(project))
+				throw new RequestError(400, "项目资料格式无效。");
+			const edits = Object.entries(project);
+			if (edits.length) {
+				const opening = frontmatterOpening.exec(content);
+				if (original.rawFrontmatter && opening?.[1] !== "---")
+					throw new RequestError(
+						400,
+						"请在文档属性中直接修改这个项目的文件头。",
+					);
+				const yaml = parseYamlDocument(original.rawFrontmatter, {
+					customTags: ["timestamp"],
+					merge: true,
+				});
+				for (const [key, value] of edits) {
+					if (
+						!Object.hasOwn(projectStrings, key) &&
+						!["published", "draft", "order", "tags", "link"].includes(key)
+					)
+						throw new RequestError(400, "项目资料包含未知字段。");
+					if (key === "published") {
+						const date =
+							typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+								? new Date(`${value}T00:00:00Z`)
+								: null;
+						if (
+							!isPublishedDate(date) ||
+							date.toISOString().slice(0, 10) !== value
+						)
+							throw new RequestError(400, "请输入有效的项目发布日期。");
+						yaml.set(key, date);
+					} else if (key === "order" && value === null) {
+						yaml.delete(key);
+					} else {
+						yaml.set(key, value);
+					}
+				}
+				const eol = content.includes("\r\n") ? "\r\n" : "\n";
+				const header = yaml.toString().replaceAll("\n", eol);
+				if (original.rawFrontmatter) {
+					const end = opening[0].length + original.rawFrontmatter.length;
+					updated = `${opening[0]}${eol}${header}${content.slice(end)}`;
+				} else {
+					const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+					updated = `${bom}---${eol}${header}---${eol}${eol}${content.slice(bom.length)}`;
+				}
+			}
+		}
+		validateProject(parseFrontmatter(updated).frontmatter);
+		return updated;
+	} catch (error) {
+		if (error instanceof RequestError) throw error;
+		throw new RequestError(400, "项目的文档属性格式有误，请检查文件头。");
+	}
+}
+
+function publishedFromName(name) {
+	const match = /^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})\.md$/i.exec(
+		path.basename(name),
+	);
+	if (!match) return undefined;
+	const iso = `${match[1]}T${match[2]}:${match[3]}:${match[4]}.000Z`;
+	const date = new Date(iso);
+	return isPublishedDate(date) && date.toISOString() === iso ? date : undefined;
+}
+
+function normalizeDynamic(content, previous, name, fallbackDate = new Date()) {
+	let parsed;
+	try {
+		parsed = parseFrontmatter(content);
+	} catch {
+		throw new RequestError(400, "说说的文件头格式有误，请检查后再保存。");
+	}
+	if (Object.hasOwn(parsed.frontmatter, "published")) {
+		if (!isPublishedDate(parsed.frontmatter.published)) {
+			throw new RequestError(
+				400,
+				"请按 YYYY-MM-DD HH:mm:ss 格式填写说说的发布时间。",
+			);
+		}
+		return content;
+	}
+
+	let saved;
+	try {
+		saved = previous && parseFrontmatter(previous);
+	} catch {
+		// Replacing a malformed file header should still be possible.
+	}
+	const eol = content.includes("\r\n") ? "\r\n" : "\n";
+	const savedDate = saved?.frontmatter.published;
+	const published = isPublishedDate(savedDate)
+		? savedDate
+		: (publishedFromName(name) ?? fallbackDate);
+	const timestamp = published.toISOString();
+	if (!parsed.rawFrontmatter) {
+		const delimiter = isPublishedDate(savedDate)
+			? frontmatterOpening.exec(previous)[1]
+			: "---";
+		const header = isPublishedDate(savedDate)
+			? saved.rawFrontmatter
+			: `${eol}published: ${timestamp}${eol}`;
+		const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+		return `${bom}${delimiter}${header}${delimiter}${eol}${eol}${content.slice(bom.length)}`;
+	}
+
+	const [opening, delimiter] = frontmatterOpening.exec(content);
+	const field =
+		delimiter === "+++"
+			? `published = ${timestamp}`
+			: `published: ${timestamp}`;
+	const remainder = content.slice(opening.length);
+	const separator = /^\r?\n/.test(remainder) ? "" : eol;
+	const updated = `${opening}${eol}${field}${separator}${remainder}`;
+	if (delimiter === "+++") return updated;
+	try {
+		if (isPublishedDate(parseFrontmatter(updated).frontmatter.published))
+			return updated;
+	} catch {
+		// A flow-style YAML map needs to be serialized with the new field.
+	}
+	const yaml = matter.engines.yaml.stringify({
+		...parsed.frontmatter,
+		published,
+	});
+	const suffix = content.slice(opening.length + parsed.rawFrontmatter.length);
+	return `${opening}${eol}${yaml.replaceAll("\n", eol)}${suffix}`;
+}
+
+export async function repairDynamicPublished(root, onRepair) {
+	for (const { name } of await listFiles(root, "dynamic")) {
+		try {
+			const { file, entry } = await managedFile(root, "dynamic", name);
+			if (!entry) continue;
+			const content = await readFile(file, "utf8");
+			const updated = normalizeDynamic(content, null, name, entry.mtime);
+			if (updated === content) continue;
+			const current = await managedFile(root, "dynamic", name);
+			if (!current.entry || (await readFile(file, "utf8")) !== content) {
+				throw new RequestError(409, "文件在发布期间已修改，请重新发布。");
+			}
+			await saveAtomic(file, updated, false, current.entry.mode);
+			onRepair(name);
+		} catch (error) {
+			throw new Error(`说说 ${name}：${error.message}`, { cause: error });
+		}
 	}
 }
 
@@ -366,28 +668,37 @@ export async function saveDocument(
 	root,
 	kind,
 	name,
-	{ content, revision, create },
+	{ content, revision, create, project },
 ) {
 	if (
 		kind === "media" ||
 		kind === "audio" ||
+		kind === "album-photo" ||
 		typeof name !== "string" ||
 		(!name.toLowerCase().endsWith(".md") && kind !== "footer")
 	) {
 		throw new RequestError(400, "后台支持编辑 Markdown（.md）文件。");
 	}
-	if (typeof content !== "string" || (!content.trim() && kind !== "footer"))
+	if (
+		typeof content !== "string" ||
+		(!content.trim() && kind !== "footer" && kind !== "projects")
+	)
 		throw new RequestError(400, "请填写文件内容。");
 	if (Buffer.byteLength(content) > fileLimit)
 		throw new RequestError(413, "文件超过 2 MB。");
 	const { file, entry } = await managedFile(root, kind, name, create === true);
+	let previous;
 	if (create === true) {
 		if (entry) throw new RequestError(409, "同名文件已存在。");
 	} else {
-		await verifyRevision(file, entry, revision);
+		previous = await verifyRevision(file, entry, revision);
 	}
+	if (kind === "dynamic") content = normalizeDynamic(content, previous, name);
+	if (kind === "projects") content = normalizeProject(content, project);
+	if (Buffer.byteLength(content) > fileLimit)
+		throw new RequestError(413, "文件超过 2 MB。");
 	await saveAtomic(file, content, create === true, entry?.mode);
-	return { name, content, revision: version(content), readOnly: false };
+	return documentResult(kind, name, content);
 }
 
 const formats = {
@@ -407,7 +718,7 @@ const contentTypes = {
 	".webp": "image/webp",
 };
 
-export async function saveMedia(root, name, data, replace) {
+export async function saveMedia(root, name, data, replace, kind = "media") {
 	const extension = path.extname(name).toLowerCase();
 	const expected = formats[extension];
 	if (!expected || !data.length)
@@ -424,7 +735,7 @@ export async function saveMedia(root, name, data, replace) {
 	) {
 		throw new RequestError(400, "图片损坏、像素过大或格式与文件名不一致。");
 	}
-	const { file, entry } = await managedFile(root, "media", name, !replace);
+	const { file, entry } = await managedFile(root, kind, name, !replace);
 	if (replace && !entry) throw new RequestError(404, "找不到要替换的图片。");
 	if (!replace && entry)
 		throw new RequestError(409, "同名图片已存在，可以在素材库选择替换。");
@@ -432,8 +743,8 @@ export async function saveMedia(root, name, data, replace) {
 	return { name, url: mediaUrl(name) };
 }
 
-export async function getMedia(root, name) {
-	const { file, entry } = await managedFile(root, "media", name);
+export async function getMedia(root, name, kind = "media") {
+	const { file, entry } = await managedFile(root, kind, name);
 	if (!entry) throw new RequestError(404, "找不到这张图片。");
 	if (entry.size > uploadLimit) throw new RequestError(413, "图片超过 12 MB。");
 	return {
@@ -447,9 +758,7 @@ export async function deleteFile(root, kind, name, revision) {
 		throw new RequestError(403, "此文件需保留在项目目录中。");
 	const { file, entry } = await managedFile(root, kind, name);
 	if (!entry) throw new RequestError(404, "找不到这个文件。");
-	if (kind !== "media") {
-		if (name.toLowerCase().endsWith(".mdx"))
-			throw new RequestError(403, "MDX 只能在项目目录中维护。");
+	if (kind !== "media" && kind !== "album-photo") {
 		await verifyRevision(file, entry, revision);
 	}
 	await unlink(file);
@@ -559,6 +868,8 @@ function fieldWithSource(definition, node, parsed, value) {
 
 function advancedFields(declarations, parsed, group) {
 	const fields = [];
+	const matches = (key, patterns) =>
+		patterns.some((prefix) => key === prefix || key.startsWith(`${prefix}.`));
 	function walk(expression, parts) {
 		const node = unwrapped(expression);
 		if (!node || parts.length > 12) return;
@@ -578,23 +889,37 @@ function advancedFields(declarations, parsed, group) {
 			return;
 		}
 		const key = parts.join(".");
-		const kind =
-			key === "siteConfig.themeColor.rgb"
-				? "rgb"
-				: Array.isArray(value)
-					? "json"
-					: typeof value === "number"
-						? "number"
-						: typeof value === "string" && value.includes("\n")
-							? "textarea"
-							: "text";
+		if (
+			(group.include && !matches(key, group.include)) ||
+			(group.exclude && matches(key, group.exclude)) ||
+			(value === undefined &&
+				parts[0] === "导航菜单" &&
+				/^\d+$/.test(parts.at(-1)))
+		)
+			return;
+		const display = describeConfig(parts);
+		const known = ["site", "profile", "wallpaper", "announcement", "music"]
+			.map((id) => groups[id])
+			.find((item) => parts[0] === (item.variable ?? item.file))
+			?.fields.find((item) => item.key === parts.slice(1).join("."));
+		const kind = display.options
+			? "select"
+			: Array.isArray(value)
+				? "json"
+				: typeof value === "number"
+					? "number"
+					: typeof value === "string" && value.includes("\n")
+						? "textarea"
+						: "text";
 		fields.push(
 			fieldWithSource(
-				field(key, key, kind, {
-					...(kind === "json" && {
-						help: "以 JSON 数组形式增删或调整列表项。",
-					}),
-					...(kind === "number" && { step: "any" }),
+				field(key, known?.label ?? display.label, known?.kind ?? kind, {
+					...known,
+					key,
+					section: display.section,
+					options: known?.options ?? display.options,
+					recordLabels: kind === "json" ? configRecordLabels(value) : undefined,
+					recordOptions: kind === "json" ? configRecordOptions(key) : undefined,
 				}),
 				node,
 				parsed,
@@ -864,6 +1189,329 @@ export async function saveConfig(root, id, { values, revision }) {
 	if (source !== current.source)
 		await saveAtomic(current.file, source, false, current.entry.mode);
 	return publicConfig(inspectConfig(source, current.file, current.group));
+}
+
+const albumTextFields = ["name", "description", "date", "location", "cover"];
+
+function checkAlbumId(id) {
+	if (typeof id !== "string" || !isManagedSegment(id) || id === "index")
+		throw new RequestError(400, "相册标识无效。");
+}
+
+async function readAlbums(root) {
+	const current = await readConfig(root, "advanced-gallery");
+	const parsed = ts.createSourceFile(
+		current.file,
+		current.source,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	const declarations = parsed.statements
+		.filter(ts.isVariableStatement)
+		.flatMap((statement) => [...statement.declarationList.declarations]);
+	const list = unwrapped(
+		initializer(findDeclaration(declarations, "galleryConfig"), "albums"),
+	);
+	const entries = [];
+	for (const item of list && ts.isArrayLiteralExpression(list)
+		? list.elements
+		: []) {
+		const node = unwrapped(item);
+		const id = literalValue(unwrapped(initializer(node, "id")));
+		if (typeof id !== "string" || !isManagedSegment(id)) continue;
+		const values = Object.fromEntries(
+			albumTextFields.map((field) => {
+				const value = literalValue(unwrapped(initializer(node, field)));
+				return [field, typeof value === "string" ? value : ""];
+			}),
+		);
+		const tags = literalValue(unwrapped(initializer(node, "tags")));
+		const locked = [...albumTextFields, "tags"].filter((field) => {
+			const value = initializer(node, field);
+			return value && literalValue(unwrapped(value)) === undefined;
+		});
+		const password = initializer(node, "password");
+		entries.push({
+			item,
+			node,
+			data: {
+				id,
+				...values,
+				tags: Array.isArray(tags) ? tags : [],
+				locked,
+				protected: Boolean(
+					password && literalValue(unwrapped(password)) !== "",
+				),
+			},
+		});
+	}
+	return {
+		...current,
+		list,
+		entries,
+		parsed,
+		editable: Boolean(list && ts.isArrayLiteralExpression(list)),
+	};
+}
+
+function albumCatalog({ entries, revision, editable }) {
+	return { revision, editable, albums: entries.map(({ data }) => data) };
+}
+
+export async function getAlbums(root) {
+	return albumCatalog(await readAlbums(root));
+}
+
+function albumEntry(current, id) {
+	checkAlbumId(id);
+	const matches = current.entries.filter(({ data }) => data.id === id);
+	if (!matches.length) throw new RequestError(404, "找不到这个相册。");
+	if (matches.length > 1)
+		throw new RequestError(409, "相册标识重复，请先在源码中修正。");
+	return matches[0];
+}
+
+function albumChanges(values) {
+	if (!values || typeof values !== "object" || Array.isArray(values))
+		throw new RequestError(400, "请填写相册资料。");
+	const edits = Object.entries(values);
+	for (const [key, value] of edits) {
+		if (key === "tags") {
+			if (
+				Array.isArray(value) &&
+				value.length <= 80 &&
+				value.every((tag) => typeof tag === "string" && tag.length <= 120)
+			)
+				continue;
+		} else if (
+			albumTextFields.includes(key) &&
+			typeof value === "string" &&
+			value.length <= 2000 &&
+			(key !== "name" || value.trim()) &&
+			(key !== "date" || !value || /^\d{4}-\d{2}-\d{2}$/.test(value)) &&
+			(key !== "cover" || !value || validHttp(value) || validImagePath(value))
+		)
+			continue;
+		throw new RequestError(400, "相册资料的格式有误。");
+	}
+	return edits;
+}
+
+function lineIndent(source, offset) {
+	const start = source.lastIndexOf("\n", offset - 1) + 1;
+	return /^[ \t]*/.exec(source.slice(start, offset))[0];
+}
+
+function appendAlbum(source, list, parsed, entry) {
+	const opening = list.getStart(parsed);
+	const closing = list.getEnd() - 1;
+	const closingLine = source.lastIndexOf("\n", closing - 1) + 1;
+	const closingOnItsOwnLine =
+		closingLine > opening &&
+		/^[ \t]*$/.test(source.slice(closingLine, closing));
+	const offset = closingOnItsOwnLine ? closingLine : closing;
+	const eol = source.includes("\r\n") ? "\r\n" : "\n";
+	const indent = lineIndent(source, opening);
+	const itemIndent = `${indent}\t`;
+	const text = JSON.stringify(entry, null, "\t").replaceAll(
+		"\n",
+		eol + itemIndent,
+	);
+	let next =
+		source.slice(0, offset) +
+		(closingOnItsOwnLine ? "" : eol) +
+		itemIndent +
+		text +
+		"," +
+		eol +
+		(closingOnItsOwnLine ? "" : indent) +
+		source.slice(offset);
+	const last = list.elements.at(-1);
+	if (last && !list.elements.hasTrailingComma)
+		next = `${next.slice(0, last.getEnd())},${next.slice(last.getEnd())}`;
+	return next;
+}
+
+export async function saveAlbum(
+	root,
+	id,
+	{ values, revision, create, remove },
+) {
+	checkAlbumId(id);
+	const current = await readAlbums(root);
+	if (current.revision !== revision)
+		throw new RequestError(409, "相册资料已有新版本，请重新打开后再保存。");
+	if (!current.editable) throw new RequestError(409, "相册列表由源码生成。");
+	const { source, list, parsed } = current;
+	let next;
+	if (create === true) {
+		if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(id))
+			throw new RequestError(400, "相册标识请使用小写字母、数字和连字符。");
+		if (current.entries.some(({ data }) => data.id === id))
+			throw new RequestError(409, "相册标识已存在。");
+		const edits = albumChanges(values);
+		if (!values.name) throw new RequestError(400, "请填写相册名称。");
+		next = appendAlbum(source, list, parsed, {
+			id,
+			...Object.fromEntries(edits),
+		});
+	} else {
+		const { node, item, data } = albumEntry(current, id);
+		if (remove === true) {
+			const children = list
+				.getChildren(parsed)
+				.find((child) => child.kind === ts.SyntaxKind.SyntaxList)
+				.getChildren(parsed);
+			const index = children.indexOf(item);
+			const comma = [children[index + 1], children[index - 1]].find(
+				(child) => child?.kind === ts.SyntaxKind.CommaToken,
+			);
+			next = source;
+			for (const part of [item, ...(comma ? [comma] : [])].sort(
+				(a, b) => b.pos - a.pos,
+			))
+				next = next.slice(0, part.getStart(parsed)) + next.slice(part.getEnd());
+		} else {
+			const edits = [];
+			const additions = [];
+			for (const [key, value] of albumChanges(values)) {
+				if (data.locked.includes(key))
+					throw new RequestError(400, "此资料由源码生成。");
+				if (JSON.stringify(value) === JSON.stringify(data[key])) continue;
+				const property = initializer(node, key);
+				if (property) {
+					const start = property.getStart(parsed);
+					edits.push({
+						start,
+						end: property.getEnd(),
+						text: serialize(value, source, start),
+					});
+				} else additions.push(`${key}: ${JSON.stringify(value)}`);
+			}
+			if (additions.length) {
+				const start = node.getStart(parsed) + 1;
+				const eol = /^\r?\n/.exec(source.slice(start))?.[0];
+				const separator = eol
+					? `${eol + lineIndent(source, start - 1)}\t`
+					: " ";
+				edits.push({
+					start,
+					end: start,
+					text: `${separator + additions.join(`,${separator}`)},`,
+				});
+			}
+			next = source;
+			for (const { start, end, text } of edits.sort(
+				(a, b) => b.start - a.start,
+			))
+				next = next.slice(0, start) + text + next.slice(end);
+		}
+	}
+	if (source !== next)
+		await saveAtomic(current.file, next, false, current.entry.mode);
+	return getAlbums(root);
+}
+
+function photoName(id, name) {
+	if (typeof name !== "string" || name.includes("/"))
+		throw new RequestError(400, "照片文件名无效。");
+	return `${id}/${name}`;
+}
+
+function photoAddress(id, name) {
+	return `/gallery/${encodeURIComponent(id)}/${encodeURIComponent(name)}`;
+}
+
+async function albumUrls(base) {
+	const file = path.join(base, "urls.txt");
+	const entry = await info(file);
+	if (entry && (!entry.isFile() || entry.isSymbolicLink()))
+		throw new RequestError(403, "不能编辑此相册的图片链接文件。");
+	const text = entry ? await readText(file, entry) : "";
+	return { file, entry, text };
+}
+
+export async function getAlbumPhotos(root, id) {
+	albumEntry(await readAlbums(root), id);
+	const base = await directory(root, ["public", "gallery", id], false);
+	if (!base) return [];
+	const images = (await readdir(base, { withFileTypes: true }))
+		.filter(
+			(file) =>
+				file.isFile() &&
+				isAlbumFileName(file.name) &&
+				collections["album-photo"].extensions.includes(
+					path.extname(file.name).toLowerCase(),
+				),
+		)
+		.map(({ name }) => ({ name, url: photoAddress(id, name) }))
+		.sort(
+			(a, b) =>
+				Number(/^cover\./i.test(b.name)) - Number(/^cover\./i.test(a.name)) ||
+				(a.name < b.name ? -1 : Number(a.name > b.name)),
+		);
+	const { text } = await albumUrls(base);
+	const urls = [
+		...new Set(
+			text
+				.split(/\r?\n/)
+				.map((line) => line.trim())
+				.filter(validHttp),
+		),
+	];
+	return [...images, ...urls.map((url) => ({ url, remote: true }))];
+}
+
+export async function getAlbumPhoto(root, id, name, thumbnail = false) {
+	albumEntry(await readAlbums(root), id);
+	const relative = photoName(id, name);
+	if (!thumbnail) return getMedia(root, relative, "album-photo");
+	const { file, entry } = await managedFile(root, "album-photo", relative);
+	if (!entry) throw new RequestError(404, "找不到这张照片。");
+	const data = await sharp(file, { limitInputPixels: 40_000_000 })
+		.rotate()
+		.resize(480, 360, { fit: "inside", withoutEnlargement: true })
+		.webp()
+		.toBuffer()
+		.catch(() => null);
+	if (!data) throw new RequestError(400, "无法生成这张照片的缩略图。");
+	return { data, type: "image/webp" };
+}
+
+export async function saveAlbumPhoto(root, id, name, data) {
+	albumEntry(await readAlbums(root), id);
+	await saveMedia(root, photoName(id, name), data, false, "album-photo");
+}
+
+export async function changeAlbumPhotos(
+	root,
+	id,
+	{ url, name, remove = false },
+) {
+	const { data } = albumEntry(await readAlbums(root), id);
+	if (remove && typeof name === "string") {
+		const address = photoAddress(id, name);
+		if (data.cover === address || data.cover === `/gallery/${id}/${name}`)
+			throw new RequestError(409, "请先取消这张照片的封面指定，再删除它。");
+		await deleteFile(root, "album-photo", photoName(id, name));
+		return;
+	}
+	if (!validHttp(url) || url.length > 2000 || /\s/.test(url))
+		throw new RequestError(400, "请填写有效的 HTTP 或 HTTPS 图片地址。");
+	if (remove && data.cover === url)
+		throw new RequestError(409, "请先取消这张图片的封面指定，再移除链接。");
+	const base = await directory(root, ["public", "gallery", id], !remove);
+	if (!base) return;
+	const { file, entry, text } = await albumUrls(base);
+	const eol = text.includes("\r\n") ? "\r\n" : "\n";
+	const lines = text.split(/\r?\n/);
+	if (!remove && lines.some((line) => line.trim() === url)) return;
+	const next = remove
+		? lines.filter((line) => line.trim() !== url).join(eol)
+		: `${text}${text && !text.endsWith("\n") ? eol : ""}${url}${eol}`;
+	if (Buffer.byteLength(next) > fileLimit)
+		throw new RequestError(413, "图片链接文件超过 2 MB。");
+	if (next !== text) await saveAtomic(file, next, !entry, entry?.mode ?? 0o644);
 }
 
 function audioExtension(content) {

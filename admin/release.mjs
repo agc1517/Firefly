@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { repairDynamicPublished } from "./workspace.mjs";
 
 async function verifyOutput(directory) {
 	if (!(await lstat(directory)).isDirectory())
@@ -118,6 +119,9 @@ export function createPublisher(root, releaseRoot) {
 		const staged = path.join(versions, name);
 		let promoted = false;
 		try {
+			await repairDynamicPublished(root, (name) => {
+				append(`已补齐说说 ${name} 的发布时间。\n`);
+			});
 			await build();
 			const output = path.join(root, "dist");
 			await verifyOutput(output);

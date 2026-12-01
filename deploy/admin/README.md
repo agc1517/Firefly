@@ -29,7 +29,7 @@ nano deploy/admin/.env
 | --- | --- |
 | `FIREFLY_BLOG_DOMAIN` | 博客公开域名 |
 | `FIREFLY_ADMIN_DOMAIN` | 后台专用域名，和博客域名分开填写 |
-| `FIREFLY_ADMIN_PASSWORD` | 独立管理密码，至少 16 个字符。可用 `openssl rand -hex 24` 生成 |
+| `FIREFLY_ADMIN_PASSWORD` | 独立管理密码，至少 8 个字符。可用 `openssl rand -base64 6` 生成 8 个字符 |
 | `FIREFLY_UID`、`FIREFLY_GID` | 可选，默认 `1000:1000`。仓库属于其他普通用户时，填写对应的 `id -u` 和 `id -g` 输出 |
 
 域名字段填写域名本身。后台进程需要对项目目录、内容和素材目录有写权限。`deploy/admin/.env` 由 Compose 读取，保存在服务器上。
@@ -72,4 +72,4 @@ docker compose --env-file deploy/admin/.env -f compose.admin.yaml logs --tail=10
 
 ## 本地预览
 
-在项目的 Node.js 环境中安装依赖后，运行 `pnpm admin` 并按终端提示输入至少 16 个字符的管理密码。用同一密码登录 `http://127.0.0.1:4322`。脚本启动时可以通过 `FIREFLY_ADMIN_PASSWORD` 环境变量提前设置密码。本地发布产物位于 `.firefly-publish/current/`。
+在项目的 Node.js 环境中安装依赖后，运行 `pnpm admin` 并按终端提示输入至少 8 个字符的管理密码。用同一密码登录 `http://127.0.0.1:4322`。脚本启动时可以通过 `FIREFLY_ADMIN_PASSWORD` 环境变量提前设置密码。本地发布产物位于 `.firefly-publish/current/`。

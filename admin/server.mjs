@@ -5,16 +5,24 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { configModules } from "./config-catalog.mjs";
+import { marked } from "marked";
+import sanitizeHtml from "sanitize-html";
+import { configCategories, configModules } from "./config-catalog.mjs";
 import { createPublisher } from "./release.mjs";
 import {
 	audioLimit,
+	changeAlbumPhotos,
 	deleteFile,
+	getAlbumPhoto,
+	getAlbumPhotos,
+	getAlbums,
 	getConfig,
 	getDocument,
 	getMedia,
 	listFiles,
 	RequestError,
+	saveAlbum,
+	saveAlbumPhoto,
 	saveConfig,
 	saveDocument,
 	saveMedia,
@@ -38,15 +46,18 @@ if (!secure && !loopback) {
 	);
 }
 const configuredPassword = process.env.FIREFLY_ADMIN_PASSWORD ?? "";
+const minimumPasswordLength = 8;
 const interactive =
 	loopback && !secure && process.stdin.isTTY && process.stderr.isTTY;
 const password =
-	configuredPassword.length < 16 && interactive
+	configuredPassword.length < minimumPasswordLength && interactive
 		? await promptForPassword()
 		: configuredPassword;
 if (password === null) process.exit(130);
-if (password.length < 16) {
-	console.error("请设置至少 16 个字符的 FIREFLY_ADMIN_PASSWORD 后再启动后台。");
+if (password.length < minimumPasswordLength) {
+	console.error(
+		`请设置至少 ${minimumPasswordLength} 个字符的 FIREFLY_ADMIN_PASSWORD 后再启动后台。`,
+	);
 	process.exit(1);
 }
 const passwordHash = createHash("sha256").update(password).digest();
@@ -66,6 +77,15 @@ const staticFiles = new Map([
 	["/", ["admin/public/index.html", "text/html; charset=utf-8"]],
 	["/style.css", ["admin/public/style.css", "text/css; charset=utf-8"]],
 	["/app.js", ["admin/public/app.js", "text/javascript; charset=utf-8"]],
+	["/ui.js", ["admin/public/ui.js", "text/javascript; charset=utf-8"]],
+	[
+		"/markdown-editor.js",
+		["admin/public/markdown-editor.js", "text/javascript; charset=utf-8"],
+	],
+	[
+		"/gallery.js",
+		["admin/public/gallery.js", "text/javascript; charset=utf-8"],
+	],
 	[
 		"/banner.avif",
 		["src/assets/images/DesktopWallpaper/d1.avif", "image/avif"],
@@ -91,10 +111,12 @@ function promptForPassword() {
 		});
 		terminal.once("close", () => resolve(null));
 		function ask() {
-			process.stderr.write("设置本次启动的管理密码（至少 16 个字符）: ");
+			process.stderr.write(
+				`设置本次启动的管理密码（至少 ${minimumPasswordLength} 个字符）: `,
+			);
 			terminal.question("", (value) => {
 				process.stderr.write("\n");
-				if (value.length < 16) {
+				if (value.length < minimumPasswordLength) {
 					process.stderr.write("密码长度不足，请重新输入。\n");
 					ask();
 					return;
@@ -182,6 +204,55 @@ async function write(action) {
 	}
 }
 
+function markdownPreview(content) {
+	if (
+		typeof content !== "string" ||
+		Buffer.byteLength(content) > 2 * 1024 * 1024
+	)
+		throw new RequestError(400, "Markdown 内容最多支持 2 MB。");
+	return sanitizeHtml(marked.parse(content), {
+		allowedTags: [
+			...sanitizeHtml.defaults.allowedTags,
+			"img",
+			"del",
+			"s",
+			"input",
+		],
+		allowedAttributes: {
+			a: ["href", "title", "target", "rel"],
+			img: ["src", "alt", "title", "loading"],
+			input: ["type", "checked", "disabled"],
+		},
+		allowedSchemes: ["http", "https", "mailto"],
+		allowProtocolRelative: false,
+		transformTags: {
+			a: sanitizeHtml.simpleTransform("a", {
+				target: "_blank",
+				rel: "noopener noreferrer",
+			}),
+			input: (_, attributes) => ({
+				tagName: "input",
+				attribs: {
+					type: "checkbox",
+					disabled: "",
+					...(Object.hasOwn(attributes, "checked") && { checked: "" }),
+				},
+			}),
+			img: (_, attributes) => {
+				const src = attributes.src ?? "";
+				if (src.startsWith("/assets/uploads/")) {
+					try {
+						attributes.src = `/api/media?${new URLSearchParams({ name: decodeURIComponent(src.slice(16)) })}`;
+					} catch {
+						delete attributes.src;
+					}
+				} else if (!/^https:\/\//i.test(src)) delete attributes.src;
+				return { tagName: "img", attribs: { ...attributes, loading: "lazy" } };
+			},
+		},
+	});
+}
+
 async function serve(request, response) {
 	const target = new URL(request.url, origin);
 	const { pathname } = target;
@@ -249,7 +320,47 @@ async function serve(request, response) {
 	}
 
 	if (pathname === "/api/config-modules" && method === "GET") {
-		return json(response, configModules);
+		return json(response, {
+			categories: configCategories,
+			modules: configModules,
+		});
+	}
+	if (pathname === "/api/markdown-preview" && method === "POST") {
+		const { content } = await body(request, 5 * 1024 * 1024);
+		return json(response, { html: markdownPreview(content) });
+	}
+	const album = target.searchParams.get("album");
+	if (pathname === "/api/albums" && method === "GET") {
+		return json(response, await getAlbums(workspace));
+	}
+	if (pathname === "/api/albums" && method === "PUT") {
+		const data = await body(request, 128 * 1024);
+		return json(response, await write(() => saveAlbum(workspace, album, data)));
+	}
+	if (pathname === "/api/album-photos" && method === "GET") {
+		return json(response, await getAlbumPhotos(workspace, album));
+	}
+	if (pathname === "/api/album-photos" && method === "PUT") {
+		const data = await body(request, 8192);
+		await write(() => changeAlbumPhotos(workspace, album, data));
+		return json(response, { saved: true });
+	}
+	if (pathname === "/api/album-photo") {
+		const name = target.searchParams.get("name");
+		if (method === "GET") {
+			const data = await getAlbumPhoto(
+				workspace,
+				album,
+				name,
+				target.searchParams.get("thumb") === "1",
+			);
+			return binary(response, data.data, data.type);
+		}
+		if (method === "PUT") {
+			const data = await body(request, uploadLimit, true);
+			await write(() => saveAlbumPhoto(workspace, album, name, data));
+			return json(response, { saved: true });
+		}
 	}
 	const configRoute = /^\/api\/config\/([a-z-]+)$/.exec(pathname);
 	if (configRoute && method === "GET") {
@@ -265,6 +376,7 @@ async function serve(request, response) {
 
 	const kind = target.searchParams.get("kind");
 	const name = target.searchParams.get("name");
+	if (kind === "album-photo") throw new RequestError(404, "找不到请求的资源。");
 	if (pathname === "/api/files" && method === "GET") {
 		return json(response, await listFiles(workspace, kind));
 	}
@@ -333,7 +445,7 @@ const server = createServer(
 		response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
 		response.setHeader(
 			"Content-Security-Policy",
-			"default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+			"default-src 'self'; img-src 'self' https:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 		);
 		serve(request, response).catch((error) => {
 			if (error instanceof RequestError) {

@@ -1,0 +1,304 @@
+import { button, element, help } from "./ui.js";
+
+function splitDocument(source) {
+	const header = /^\uFEFF?(?:[ \t\r\n]*\n)?(---|\+\+\+)[ \t]*\r?\n/.exec(
+		source,
+	);
+	if (!header) return { body: source };
+	const [opening, fence] = header;
+	const remainder = source.slice(opening.length);
+	const closingPattern =
+		fence === "---" ? /^---[ \t]*(?:\r?\n|$)/m : /^\+\+\+[ \t]*(?:\r?\n|$)/m;
+	const closing = closingPattern.exec(remainder);
+	if (!closing) return { body: source };
+	return {
+		body: remainder.slice(closing.index + closing[0].length),
+		properties: remainder.slice(0, closing.index),
+		opening,
+		closing: closing[0],
+	};
+}
+
+export function markdownEditor({
+	id,
+	value,
+	request,
+	changed,
+	readOnly = false,
+	showProperties = true,
+}) {
+	const parts = splitDocument(value);
+	const source = element("textarea", "md-source");
+	source.id = id;
+	source.setAttribute("aria-label", "Markdown 正文");
+	const blankLine =
+		parts.properties === undefined
+			? ""
+			: (/^\r?\n/.exec(parts.body)?.[0] ?? "");
+	source.value = parts.body.slice(blankLine.length);
+	const originalBody = source.value;
+	source.spellcheck = false;
+	source.readOnly = readOnly;
+	const editor = element("div", "md-editor");
+	const preview = element("div", "md-preview");
+	preview.setAttribute("role", "region");
+	preview.setAttribute("aria-label", "Markdown 预览");
+	preview.id = `${id}-preview`;
+	preview.tabIndex = 0;
+	const count = element("span", "md-count");
+	const modes = element("div", "md-modes");
+	modes.setAttribute("role", "group");
+	modes.setAttribute("aria-label", "编辑器视图");
+	const toolbar = element("div", "md-toolbar");
+	toolbar.setAttribute("role", "group");
+	toolbar.setAttribute("aria-label", "Markdown 格式工具");
+	let properties;
+	let originalProperties;
+	let mode;
+	let timer;
+	let revision = 0;
+	let controller;
+
+	if (showProperties && parts.properties !== undefined) {
+		const metadata = element("details", "md-properties");
+		properties = element("textarea", "md-metadata");
+		properties.id = `${id}-metadata`;
+		properties.rows = 6;
+		properties.value = parts.properties;
+		originalProperties = properties.value;
+		properties.readOnly = readOnly;
+		properties.spellcheck = false;
+		const label = element("label", "", "文档属性原文");
+		label.htmlFor = properties.id;
+		metadata.append(
+			element("summary", "", "文档属性"),
+			element(
+				"div",
+				"field",
+				label,
+				properties,
+				help("标题、时间、标签等信息保存在文件顶部。"),
+			),
+		);
+		properties.addEventListener("input", changed);
+		editor.append(metadata);
+	}
+
+	async function renderPreview() {
+		const generation = ++revision;
+		controller?.abort();
+		if (!source.value.trim()) {
+			preview.replaceChildren(help("预览将显示在这里。"));
+			return;
+		}
+		controller = new AbortController();
+		try {
+			const { html } = await request("/api/markdown-preview", {
+				method: "POST",
+				json: { content: source.value },
+				signal: controller.signal,
+			});
+			if (generation === revision && editor.isConnected)
+				preview.innerHTML = html;
+		} catch (error) {
+			if (
+				generation === revision &&
+				editor.isConnected &&
+				error.name !== "AbortError"
+			)
+				preview.replaceChildren(help(error.message));
+		}
+	}
+
+	function refresh() {
+		count.textContent =
+			new Intl.NumberFormat("zh-CN").format(source.value.trim().length) +
+			" 字符";
+		clearTimeout(timer);
+		controller?.abort();
+		revision++;
+		if (mode !== "write") timer = setTimeout(renderPreview, 240);
+	}
+
+	for (const [value, label] of [
+		["write", "编辑"],
+		["split", "分栏"],
+		["preview", "预览"],
+	]) {
+		const control = button(label);
+		control.dataset.mode = value;
+		control.setAttribute("aria-controls", `${id} ${preview.id}`);
+		control.addEventListener("click", () => setMode(value));
+		modes.append(control);
+	}
+	function setMode(value) {
+		mode = value;
+		editor.dataset.mode = value;
+		for (const button of modes.children)
+			button.setAttribute(
+				"aria-pressed",
+				String(button.dataset.mode === value),
+			);
+		toolbar.hidden = readOnly || value === "preview";
+		source.hidden = value === "preview";
+		preview.hidden = value === "write";
+		refresh();
+	}
+
+	function insert(
+		prefix,
+		fallback,
+		suffix = "",
+		lineStyle = "",
+		useSelection = true,
+	) {
+		const { selectionStart, selectionEnd, value } = source;
+		const text =
+			(useSelection && value.slice(selectionStart, selectionEnd)) || fallback;
+		const lineBreaks = lineStyle === "block" ? "\n\n" : "\n";
+		const before =
+			lineStyle && selectionStart
+				? lineBreaks.slice(
+						/\n*$/.exec(value.slice(0, selectionStart))[0].length,
+					)
+				: "";
+		const after =
+			lineStyle && selectionEnd < value.length
+				? lineBreaks.slice(/^\n*/.exec(value.slice(selectionEnd))[0].length)
+				: "";
+		source.focus();
+		source.setRangeText(
+			before + prefix + text + suffix + after,
+			selectionStart,
+			selectionEnd,
+			"end",
+		);
+		source.setSelectionRange(
+			selectionStart + before.length + prefix.length,
+			selectionStart + before.length + prefix.length + text.length,
+		);
+		source.dispatchEvent(new Event("input", { bubbles: true }));
+	}
+	const fence = "```";
+	const formats = [
+		["标题", "## ", "标题", "", true],
+		["加粗", "**", "文字", "**"],
+		["斜体", "*", "文字", "*"],
+		["引用", "> ", "引用内容", "", true],
+		["列表", "- ", "列表项", "", true],
+		["编号", "1. ", "列表项", "", true],
+		["代码", `${fence}\n`, "代码", `\n${fence}`, "block"],
+		["链接", "[", "链接文字", "](https://example.com)"],
+		["图片地址", "![", "图片说明", "](https://example.com/image.png)"],
+		[
+			"表格",
+			"",
+			"| 标题 | 标题 |\n| --- | --- |\n| 内容 | 内容 |",
+			"",
+			"block",
+			false,
+		],
+	];
+	for (const [label, ...format] of formats) {
+		const control = button(label);
+		control.addEventListener("click", () => insert(...format));
+		toolbar.append(control);
+	}
+	const image = element("input");
+	image.type = "file";
+	image.accept = ".avif,.gif,.jpeg,.jpg,.png,.webp";
+	image.hidden = true;
+	const upload = button("上传图片", { icon: "image" });
+	const imageStatus = element("span", "help");
+	imageStatus.setAttribute("role", "status");
+	upload.addEventListener("click", () => image.click());
+	image.addEventListener("change", async () => {
+		const file = image.files[0];
+		image.value = "";
+		if (!file) return;
+		upload.disabled = true;
+		imageStatus.textContent = "正在上传…";
+		try {
+			const { url } = await request(
+				`/api/media?${new URLSearchParams({ name: file.name, kind: "media" })}`,
+				{
+					method: "PUT",
+					body: file,
+					headers: { "Content-Type": "application/octet-stream" },
+				},
+			);
+			if (!editor.isConnected) return;
+			insert(
+				"![",
+				file.name.replace(/[[\]]/g, ""),
+				`](${url})`,
+				"block",
+				false,
+			);
+			imageStatus.textContent = "";
+		} catch (error) {
+			imageStatus.textContent = error.message;
+		} finally {
+			upload.disabled = false;
+		}
+	});
+	toolbar.append(upload, image, imageStatus);
+	source.addEventListener("input", () => {
+		changed();
+		refresh();
+	});
+	editor.addEventListener("keydown", (event) => {
+		if (readOnly || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+		if (event.key.toLowerCase() === "s") {
+			event.preventDefault();
+			editor.closest("form")?.requestSubmit();
+		}
+		if (event.target !== source) return;
+		const shortcut = event.key.toLowerCase();
+		if (shortcut === "b" || shortcut === "i") {
+			event.preventDefault();
+			insert(...formats[shortcut === "b" ? 1 : 2].slice(1));
+		}
+	});
+	editor.append(
+		element("div", "md-top", element("strong", "", "Markdown"), modes),
+		toolbar,
+		element("div", "md-panes", source, preview),
+		element("div", "md-footer", count),
+	);
+	setMode(
+		readOnly
+			? "write"
+			: matchMedia("(min-width: 1250px)").matches
+				? "split"
+				: "write",
+	);
+	return {
+		editor,
+		setSuggestedTitle(title) {
+			if (properties)
+				properties.value = properties.value.replace(
+					/^title: .+$/m,
+					`title: ${JSON.stringify(title)}`,
+				);
+		},
+		get value() {
+			if (
+				source.value === originalBody &&
+				properties?.value === originalProperties
+			)
+				return value;
+			const attributes = properties?.value ?? parts.properties;
+			if (attributes === undefined) return source.value;
+			const separator = attributes && !attributes.endsWith("\n") ? "\n" : "";
+			return (
+				parts.opening +
+				attributes +
+				separator +
+				parts.closing +
+				blankLine +
+				source.value
+			);
+		},
+	};
+}

@@ -1,51 +1,49 @@
+import { galleryManager } from "./gallery.js";
+import { markdownEditor } from "./markdown-editor.js";
+import { button, cardHeader, element, help, icon } from "./ui.js";
+
 const byId = (id) => document.getElementById(id);
 const view = byId("view");
 const pages = {
-	config: ["站点配置", "修改站点设置、页面内容和本地歌单。"],
+	config: ["设置", "管理站点、组件、页面和媒体设置。"],
 	posts: ["文章", "编辑 Markdown 文章，保存后即可在后台发布。"],
+	projects: ["项目管理", "管理博客项目的简介、状态、封面、链接和正文。"],
 	dynamic: ["说说", "更新博客上的短文和日常记录。"],
+	gallery: ["相册管理", "上传和预览照片，整理相册并设置封面。"],
 	media: ["图片", "上传博客图片，复制地址后插入文章、说说或站点配置。"],
 	publish: ["发布", "构建静态站点，成功后更新线上博客。"],
 };
-const configTabs = {
-	site: "站点信息",
-	profile: "作者资料",
-	wallpaper: "首页横幅",
-	pages: "页面开关",
-	music: "音乐",
-	localmusic: "本地歌单",
-	friends: "友链",
-	about: "关于",
-	announcement: "公告",
-	advanced: "更多设置",
+const initialGroup = "advanced-site";
+const projectStatuses = {
+	"": "未设置",
+	planning: "计划中",
+	developing: "开发中",
+	published: "已发布",
+	archived: "已归档",
 };
+const docsRoot = "https://docs-firefly.cuteleaf.cn/zh/guide/";
 const fixedPages = {
 	about: {
 		title: "关于页",
 		file: "about.md",
-		source: "src/content/spec/about.md",
 	},
 	guestbook: {
 		title: "留言页",
 		file: "guestbook.md",
-		source: "src/content/spec/guestbook.md",
 	},
 	footer: {
 		title: "页脚",
 		file: "FooterConfig.html",
-		source: "src/config/FooterConfig.html",
 	},
 };
-const advancedView = (group) =>
-	group.startsWith("advanced-") || group === "guestbook" || group === "footer";
-let modules = [];
+let settingsCatalog;
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 	dateStyle: "medium",
 	timeStyle: "short",
 });
 const state = {
 	page: "config",
-	group: "site",
+	group: initialGroup,
 	loaded: false,
 	dirty: false,
 	generation: 0,
@@ -55,34 +53,6 @@ const state = {
 let publishTimer;
 let noticeTimer;
 
-function element(tag, className, ...children) {
-	const node = document.createElement(tag);
-	if (className) node.className = className;
-	node.append(...children);
-	return node;
-}
-function icon(name) {
-	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-	svg.classList.add("icon");
-	svg.setAttribute("aria-hidden", "true");
-	const use = document.createElementNS(svg.namespaceURI, "use");
-	use.setAttribute("href", `#i-${name}`);
-	svg.append(use);
-	return svg;
-}
-function button(label, options = {}) {
-	const node = element(
-		"button",
-		`button${options.style ? ` ${options.style}` : ""}`,
-	);
-	node.type = options.type || "button";
-	if (options.icon) node.append(icon(options.icon));
-	node.append(label);
-	return node;
-}
-function help(text) {
-	return element("p", "help", text);
-}
 function inlineFeedback(text = "") {
 	byId("main-feedback").textContent = text;
 	byId("main-feedback").hidden = !text;
@@ -95,13 +65,6 @@ function announce(text) {
 	noticeTimer = setTimeout(() => {
 		notice.hidden = true;
 	}, 4200);
-}
-function cardHeader(title, caption, actions) {
-	const copy = element("div", "", element("h2", "", title));
-	if (caption) copy.append(element("p", "", caption));
-	const header = element("header", "card-head", copy);
-	if (actions) header.append(actions);
-	return header;
 }
 function changed() {
 	state.dirty = true;
@@ -144,6 +107,7 @@ async function request(url, options = {}) {
 		method: options.method,
 		body: payload,
 		headers,
+		signal: options.signal,
 	});
 	const data = await response.json();
 	if (!response.ok) {
@@ -217,13 +181,6 @@ function controlValue(field, control) {
 			throw new Error("主题色需要三个 0–255 的 RGB 整数，例如 34, 185, 136。");
 		return rgb;
 	}
-	if (field.kind === "json") {
-		try {
-			return JSON.parse(control.value);
-		} catch {
-			throw new Error(`${field.label}需要有效的 JSON 数组。`);
-		}
-	}
 	if (field.kind === "lines" || field.kind === "images") {
 		return control.value
 			.split("\n")
@@ -233,7 +190,7 @@ function controlValue(field, control) {
 	return control.value.trim();
 }
 
-async function navigate(page, group = "site", focus = false) {
+async function navigate(page, group = initialGroup, focus = false) {
 	if (!mayLeave()) return;
 	clearTimeout(publishTimer);
 	state.dirty = false;
@@ -248,12 +205,40 @@ async function navigate(page, group = "site", focus = false) {
 	}
 	byId("page-title").textContent = pages[page][0];
 	byId("page-description").textContent = pages[page][1];
-	view.replaceChildren(element("div", "card card-body empty", "正在加载…"));
+	const loading = element("div", "card card-body empty", "正在加载…");
+	if (page === "config" && settingsCatalog) renderSettings(loading);
+	else view.replaceChildren(loading);
 	if (focus) byId("main").focus();
 	await withFeedback(async () => {
-		if (page === "config") {
-			if (advancedView(group) && !modules.length)
-				modules = await request("/api/config-modules");
+		if (page === "gallery" || (page === "config" && group === "gallery")) {
+			if (page === "config")
+				settingsCatalog ??= await request("/api/config-modules");
+			const albums = await request("/api/albums");
+			if (generation !== state.generation) return;
+			const manager = galleryManager(albums, {
+				request,
+				changed,
+				mayLeave,
+				dirty: () => state.dirty,
+				clean: () => {
+					state.dirty = false;
+				},
+				notify: announce,
+			});
+			if (page === "config") renderSettings(manager);
+			else {
+				const layout = button("相册布局", { icon: "settings" });
+				layout.addEventListener(
+					"click",
+					() => void navigate("config", "advanced-gallery", true),
+				);
+				view.replaceChildren(
+					manager,
+					element("div", "gallery-page-actions", layout),
+				);
+			}
+		} else if (page === "config") {
+			settingsCatalog ??= await request("/api/config-modules");
 			if (generation !== state.generation) return;
 			if (Object.hasOwn(fixedPages, group)) {
 				const config = fixedPages[group];
@@ -263,7 +248,7 @@ async function navigate(page, group = "site", focus = false) {
 			}
 			const options = await request(`/api/config/${group}`);
 			if (generation !== state.generation) return;
-			if (group === "site" || group === "advanced-site") updateSite(options);
+			if (group === initialGroup) updateSite(options);
 			renderConfig(options);
 		} else if (page === "publish") {
 			await refreshPublish(generation);
@@ -277,83 +262,109 @@ async function navigate(page, group = "site", focus = false) {
 	});
 }
 
-function configNavigation() {
-	const tabs = element("div", "tabs");
-	tabs.setAttribute("role", "group");
-	tabs.setAttribute("aria-label", "配置分组");
-	for (const [id, label] of Object.entries(configTabs)) {
-		const tab = element("button", "tab", label);
-		tab.type = "button";
-		tab.setAttribute(
-			"aria-pressed",
-			String(
-				state.group === id || (id === "advanced" && advancedView(state.group)),
-			),
-		);
+function renderSettings(content) {
+	const { categories, modules } = settingsCatalog;
+	const selected = modules.find((item) => item.id === state.group);
+	const category = selected.category;
+	const tabs = element("nav", "card settings-categories");
+	tabs.setAttribute("aria-label", "配置分类");
+	for (const item of categories) {
+		const tab = button(item.title, { icon: item.icon });
+		tab.setAttribute("aria-pressed", String(item.id === category));
 		tab.addEventListener("click", () => {
-			const target = id === "advanced" ? "advanced-sidebar" : id;
-			if (
-				state.group !== target &&
-				!(id === "advanced" && advancedView(state.group))
-			)
-				void navigate("config", target);
+			if (item.id !== category)
+				void navigate(
+					"config",
+					modules.find((config) => config.category === item.id).id,
+					true,
+				);
 		});
 		tabs.append(tab);
 	}
-	return tabs;
-}
-
-function moduleSelector(filter) {
-	const label = element("label", "", "配置模块");
-	const select = element("select");
-	select.id = "config-module";
-	label.htmlFor = select.id;
-	for (const item of [
-		...modules,
-		{ id: "guestbook", name: "留言页内容" },
-		{ id: "footer", name: "自定义页脚" },
-	]) {
-		const option = element("option", "", item.name);
-		option.value = item.id;
-		select.append(option);
+	const list = element("nav", "settings-links");
+	list.setAttribute("aria-label", "配置模块");
+	const search = element("input");
+	search.type = "search";
+	search.id = "settings-search";
+	search.placeholder = "例如相册、Meting";
+	const searchLabel = element("label", "", "搜索配置模块");
+	searchLabel.htmlFor = search.id;
+	function renderList() {
+		const query = search.value.trim().toLowerCase();
+		const shown = modules.filter((item) =>
+			query
+				? [
+						item.name,
+						item.description,
+						categories.find((category) => category.id === item.category).title,
+					].some((text) => text.toLowerCase().includes(query))
+				: item.category === category,
+		);
+		const buttons = shown.map((item) => {
+			const action = button(item.name);
+			if (item.id === state.group) action.setAttribute("aria-current", "page");
+			action.addEventListener("click", () => {
+				if (item.id !== state.group) void navigate("config", item.id, true);
+			});
+			return action;
+		});
+		list.replaceChildren(
+			...(buttons.length ? buttons : [help("未找到匹配模块。")]),
+		);
 	}
-	select.value = state.group;
-	select.addEventListener("change", () => {
-		const target = select.value;
-		select.value = state.group;
-		void navigate("config", target);
-	});
-	const row = element(
-		"div",
-		"card card-body config-tools",
-		element("div", "field", label, select),
+	renderList();
+	search.addEventListener("input", renderList);
+	const sidebar = element(
+		"aside",
+		"card settings-index",
+		element("div", "field settings-search", searchLabel, search),
+		list,
 	);
-	if (filter) row.append(filter);
-	return row;
+	const contentPane = element("div", "settings-content", content);
+	if (selected.doc) {
+		const docs = element("a", "settings-doc", "Firefly 文档", icon("external"));
+		docs.href = `${docsRoot + selected.doc}.html`;
+		docs.target = "_blank";
+		docs.rel = "noopener noreferrer";
+		contentPane.append(docs);
+	}
+	view.replaceChildren(
+		tabs,
+		element("div", "settings-layout", sidebar, contentPane),
+	);
 }
 
 function renderFixedPage(config, data) {
 	const group = state.group;
 	const form = element("form", "card");
-	const input = element("textarea", "source");
-	input.id = "fixed-page-source";
-	input.value = data.content;
-	input.spellcheck = false;
-	const label = element(
-		"label",
-		"",
-		group === "footer" ? "页脚 HTML" : "Markdown 内容",
-	);
-	label.htmlFor = input.id;
-	input.addEventListener("input", changed);
+	const field = element("div", "card-body field");
+	let input;
+	if (group === "footer") {
+		input = element("textarea", "source");
+		input.id = "fixed-page-source";
+		input.value = data.content;
+		input.spellcheck = false;
+		const label = element("label", "", "页脚 HTML");
+		label.htmlFor = input.id;
+		input.addEventListener("input", changed);
+		field.append(label, input);
+	} else {
+		input = markdownEditor({
+			id: "fixed-page-source",
+			value: data.content,
+			request,
+			changed,
+		});
+		field.append(input.editor);
+	}
 	const save = button(`保存${config.title}`, {
 		type: "submit",
 		icon: "save",
 		style: "primary",
 	});
 	form.append(
-		cardHeader(`编辑${config.title}`, config.source),
-		element("div", "card-body field", label, input),
+		cardHeader(`编辑${config.title}`),
+		field,
 		element("footer", "card-foot", help("发布后更新线上页面。"), save),
 	);
 	form.addEventListener("submit", (event) => {
@@ -371,8 +382,7 @@ function renderFixedPage(config, data) {
 			view.querySelector("button[type=submit]").focus();
 		}, save);
 	});
-	const tools = advancedView(group) ? [moduleSelector()] : [];
-	view.replaceChildren(configNavigation(), ...tools, form);
+	renderSettings(form);
 }
 
 const recordFields = {
@@ -393,6 +403,328 @@ const recordFields = {
 		["lrc", "歌词或 LRC 文件地址", "textarea"],
 	],
 };
+
+const listTemplates = {
+	favicon: { src: "", theme: "", sizes: "" },
+	links: { name: "", url: "", icon: "", showName: false },
+	children: { name: "", url: "", icon: "", external: false },
+	notes: { title: "", content: "" },
+	methods: {
+		name: "",
+		icon: "",
+		qrCode: "",
+		link: "",
+		description: "",
+		enabled: true,
+	},
+	sponsors: { name: "", avatar: "", amount: "", date: "" },
+	booknavConfig: { id: "", name: "", icon: "", desc: "", weight: 0, items: [] },
+	items: { title: "", url: "", icon: "", desc: "" },
+	fontsList: {
+		name: "",
+		cssVariable: "",
+		provider: "",
+		weights: [],
+		styles: [],
+		subsets: [],
+		fallbacks: [],
+	},
+	leftComponents: {
+		type: "",
+		enable: true,
+		position: "top",
+		showOnPostPage: true,
+	},
+	rightComponents: {
+		type: "",
+		enable: true,
+		position: "top",
+		showOnPostPage: true,
+	},
+	mobileBottomComponents: { type: "", enable: true, showOnPostPage: true },
+	model: { path: "", volume: 0, scale: 1, x: 0, y: 0 },
+};
+
+const fallbackRecordLabels = {
+	name: "名称",
+	title: "标题",
+	content: "内容",
+	url: "链接地址",
+	icon: "图标",
+	type: "组件类型",
+	enable: "启用",
+	enabled: "启用",
+	position: "位置",
+	showOnPostPage: "在文章页显示",
+	showName: "显示名称",
+	external: "在新标签页打开",
+	src: "图片地址",
+	theme: "配色",
+	sizes: "尺寸",
+	desc: "简介",
+	description: "简介",
+	id: "标识",
+	weight: "排序权重",
+	items: "条目",
+	date: "日期",
+	avatar: "头像",
+	amount: "金额",
+	qrCode: "二维码",
+	link: "链接地址",
+	path: "文件地址",
+	scale: "缩放",
+	volume: "音量",
+	x: "水平偏移",
+	y: "垂直偏移",
+	cssVariable: "CSS 字体变量",
+	provider: "字体提供方",
+	weights: "字重",
+	styles: "字形",
+	subsets: "字符集",
+	fallbacks: "后备字体",
+	label: "名称",
+	action: "动作",
+};
+
+function translatedSelect(options, current) {
+	const select = element("select");
+	for (const [value, label] of Object.entries(options)) {
+		const option = element("option", "", label);
+		option.value = value;
+		select.append(option);
+	}
+	const value = current ?? "";
+	if (!Object.hasOwn(options, value)) {
+		const option = element("option", "", value ? "当前自定义值" : "请选择");
+		option.value = value;
+		option.disabled = !value;
+		if (value) option.title = value;
+		select.prepend(option);
+	}
+	select.value = value;
+	return select;
+}
+
+function arrayEditor(field, id) {
+	let serial = 0;
+	const rootKey = field.key.split(".").at(-1);
+	const propertyLabel = (key) =>
+		field.recordLabels?.[key] ??
+		fallbackRecordLabels[key] ??
+		(key === rootKey ? field.label : `自定义项（${key}）`);
+	const optionsFor = (key) => field.recordOptions?.[key];
+	function recordTitle(value) {
+		const types = optionsFor("type");
+		const typeLabel =
+			value.type && types
+				? Object.hasOwn(types, value.type)
+					? types[value.type]
+					: "自定义组件"
+				: "";
+		return (
+			value.name ||
+			value.title ||
+			value.label ||
+			typeLabel ||
+			value.src ||
+			"列表项"
+		);
+	}
+	const templateFor = (key) =>
+		["items", "extraItems"].includes(key) && field.key.includes(".menus.")
+			? { icon: "", label: "", action: "" }
+			: listTemplates[key];
+
+	function controlFor(value, key, label, fresh, listEntry = false) {
+		if (Array.isArray(value)) {
+			const list = listFor(value, key);
+			return {
+				node: element(
+					"div",
+					"array-nested",
+					element("h4", "", label),
+					list.node,
+				),
+				read: list.read,
+			};
+		}
+		if (value && typeof value === "object") {
+			const details = element("details", "array-nested");
+			const properties = objectFields(value, key, fresh);
+			details.append(element("summary", "", label), properties.node);
+			return { node: details, read: properties.read };
+		}
+		const kind = typeof value;
+		const options = kind === "string" ? optionsFor(key) : undefined;
+		const control = options
+			? translatedSelect(options, value)
+			: element(
+					kind === "string" && value.includes("\n") ? "textarea" : "input",
+				);
+		control.id = `${id}-entry-${++serial}`;
+		control.disabled = field.readOnly;
+		if (kind === "number") {
+			control.type = "number";
+			control.step = "any";
+			control.required = true;
+		}
+		if (kind === "boolean") {
+			control.type = "checkbox";
+			control.checked = value;
+		} else {
+			control.value = value ?? "";
+			control.required ||=
+				fresh &&
+				(Boolean(options && listEntry) ||
+					[
+						"id",
+						"name",
+						"title",
+						"url",
+						"type",
+						"src",
+						"action",
+						"provider",
+						"cssVariable",
+					].includes(key));
+		}
+		control.addEventListener("input", changed);
+		const caption = element("label", kind === "boolean" ? "toggle" : "", label);
+		caption.htmlFor = control.id;
+		if (kind === "boolean") caption.append(control);
+		return {
+			node: element(
+				"div",
+				"field",
+				caption,
+				...(kind === "boolean" ? [] : [control]),
+			),
+			read: () =>
+				kind === "boolean"
+					? control.checked
+					: kind === "number"
+						? control.valueAsNumber
+						: control.value,
+		};
+	}
+
+	function objectFields(value, key, fresh) {
+		const defaults = templateFor(key) ?? {};
+		const controls = [];
+		const grid = element("div", "fields");
+		for (const [property, original] of Object.entries({
+			...defaults,
+			...value,
+		})) {
+			if (original === null) continue;
+			const control = controlFor(
+				original,
+				property,
+				propertyLabel(property),
+				fresh,
+			);
+			controls.push([property, control.read, original]);
+			grid.append(control.node);
+		}
+		return {
+			node: grid,
+			read() {
+				const result = { ...value };
+				for (const [property, read, initial] of controls) {
+					const next = read();
+					if (
+						fresh &&
+						next === "" &&
+						optionsFor(property) &&
+						!Object.hasOwn(optionsFor(property), "")
+					) {
+						delete result[property];
+						continue;
+					}
+					if (
+						Object.hasOwn(value, property) ||
+						JSON.stringify(next) !== JSON.stringify(initial)
+					)
+						result[property] = next;
+				}
+				return result;
+			},
+		};
+	}
+
+	function listFor(values, key) {
+		const rows = new Map();
+		const list = element("div", "array-rows");
+		const add = button("添加一项", { icon: "plus" });
+		add.disabled = field.readOnly;
+		const empty = help("列表为空。");
+		function append(value, fresh) {
+			const record =
+				value && typeof value === "object" && !Array.isArray(value);
+			const row = element("div", record ? "array-card" : "array-row");
+			const control = record
+				? objectFields(value, key, fresh)
+				: controlFor(value, key, propertyLabel(key), fresh, true);
+			const up = button("上移");
+			const remove = button("移除", { style: "danger" });
+			up.disabled = remove.disabled = field.readOnly;
+			up.addEventListener("click", () => {
+				if (!row.previousElementSibling) return;
+				list.insertBefore(row, row.previousElementSibling);
+				changed();
+				up.focus();
+			});
+			remove.addEventListener("click", () => {
+				rows.delete(row);
+				row.remove();
+				empty.hidden = rows.size > 0;
+				changed();
+				add.focus();
+			});
+			if (record) {
+				const details = element("details", "array-details");
+				const title = element("summary", "", String(recordTitle(value)));
+				details.open = fresh;
+				control.node.addEventListener("input", () => {
+					title.textContent = String(recordTitle(control.read()));
+				});
+				details.append(title, control.node);
+				row.append(details);
+			} else row.append(control.node);
+			row.append(element("div", "actions", up, remove));
+			rows.set(row, control.read);
+			list.append(row);
+			empty.hidden = true;
+		}
+		for (const value of values) append(value, false);
+		add.addEventListener("click", () => {
+			const example = values[0];
+			const template = templateFor(key);
+			const item =
+				template ??
+				(example && typeof example === "object"
+					? Object.fromEntries(
+							Object.entries(example).map(([name, value]) => [
+								name,
+								typeof value === "string" ? "" : value,
+							]),
+						)
+					: typeof example === "number"
+						? 0
+						: typeof example === "boolean"
+							? false
+							: "");
+			append(item, true);
+			changed();
+			list.lastElementChild.querySelector("select, input, textarea")?.focus();
+		});
+		return {
+			node: element("div", "array-editor", list, empty, add),
+			read: () => Array.from(list.children, (row) => rows.get(row)()),
+		};
+	}
+	return listFor(field.value, rootKey);
+}
 
 function recordEditor(field) {
 	const container = element("div", "record-list");
@@ -476,9 +808,22 @@ function recordEditor(field) {
 
 function renderConfig(options) {
 	const form = element("form", "card");
-	const fields = element("div", "card-body fields");
+	const sections = element("div", "settings-sections");
+	const groups = new Map();
+	const hasSections =
+		new Set(options.fields.map((field) => field.section)).size > 1;
 	const controls = new Map();
 	for (const field of options.fields) {
+		const section = field.section ?? "";
+		if (!groups.has(section)) {
+			const grid = element("div", "fields");
+			const container = element("section", "card-body settings-section");
+			if (section && hasSections) container.append(element("h3", "", section));
+			container.append(grid);
+			sections.append(container);
+			groups.set(section, grid);
+		}
+		const fields = groups.get(section);
 		if (field.kind === "friends" || field.kind === "tracks") {
 			const { container, read } = recordEditor(field);
 			fields.append(element("div", "field wide", container));
@@ -493,12 +838,24 @@ function renderConfig(options) {
 			else controls.set(field, { read, initial: JSON.stringify(read()) });
 			continue;
 		}
-		const multiline = ["textarea", "images", "lines", "json"].includes(
-			field.kind,
-		);
+		if (field.kind === "json") {
+			const { node, read } = arrayEditor(field, field.key);
+			const slot = element(
+				"div",
+				"field wide",
+				element("h4", "", field.label),
+				node,
+			);
+			slot.dataset.field = [field.label, section].join(" ");
+			fields.append(slot);
+			if (!field.readOnly)
+				controls.set(field, { read, initial: JSON.stringify(read()) });
+			continue;
+		}
+		const multiline = ["textarea", "images", "lines"].includes(field.kind);
 		const wide = multiline || field.kind === "url";
 		const slot = element("div", `field${wide ? " wide" : ""}`);
-		slot.dataset.field = field.label;
+		slot.dataset.field = [field.label, section].join(" ");
 		const id = `field-${field.key}`;
 		const label = element(
 			"label",
@@ -508,12 +865,7 @@ function renderConfig(options) {
 		label.htmlFor = id;
 		let control;
 		if (field.kind === "select") {
-			control = element("select");
-			for (const [value, text] of Object.entries(field.options)) {
-				const option = element("option", "", text);
-				option.value = value;
-				control.append(option);
-			}
+			control = translatedSelect(field.options, field.value);
 		} else if (multiline) {
 			control = element(
 				"textarea",
@@ -545,12 +897,9 @@ function renderConfig(options) {
 			label.append(control);
 			slot.append(label);
 		} else {
-			control.value =
-				field.kind === "json"
-					? JSON.stringify(field.value, null, 2)
-					: Array.isArray(field.value)
-						? field.value.join(field.kind === "rgb" ? ", " : "\n")
-						: (field.value ?? "");
+			control.value = Array.isArray(field.value)
+				? field.value.join(field.kind === "rgb" ? ", " : "\n")
+				: (field.value ?? "");
 			if (field.kind === "rgb") {
 				const picker = element("input");
 				picker.type = "color";
@@ -601,8 +950,9 @@ function renderConfig(options) {
 		style: "primary",
 	});
 	const group = state.group;
+	const spec = settingsCatalog.modules.find((item) => item.id === group);
 	let action;
-	let description;
+	let description = spec.description;
 	if (group === "localmusic") {
 		description =
 			"上传即加入本地歌单。支持 MP3、WAV、OGG、M4A 和 FLAC，单个文件上限 40 MB。";
@@ -636,11 +986,39 @@ function renderConfig(options) {
 			() => void navigate("config", "advanced-friends"),
 		);
 	}
-	if (advancedView(group))
-		description = modules.find((item) => item.id === group)?.file;
+	const tools = [];
+	if (options.fields.length > 12) {
+		const filter = element("input");
+		filter.id = "config-filter";
+		filter.type = "search";
+		filter.placeholder = "按中文名称筛选";
+		const label = element("label", "", "筛选当前模块");
+		label.htmlFor = filter.id;
+		const empty = element("p", "card-body empty", "没有匹配的设置。");
+		empty.hidden = true;
+		filter.addEventListener("input", () => {
+			const query = filter.value.trim().toLowerCase();
+			for (const item of sections.querySelectorAll("[data-field]"))
+				item.hidden = !item.dataset.field.toLowerCase().includes(query);
+			for (const section of sections.children)
+				section.hidden = !section.querySelector("[data-field]:not([hidden])");
+			empty.hidden = Array.from(sections.children).some(
+				(section) => !section.hidden,
+			);
+		});
+		tools.push(
+			element("div", "card-body field config-field-filter", label, filter),
+			empty,
+		);
+	}
+	if (options.fields.length === 0)
+		sections.append(
+			element("p", "card-body empty", "此模块暂时没有可显示的配置。"),
+		);
 	form.append(
-		cardHeader(options.name, description, action),
-		fields,
+		cardHeader(spec.name, description, action),
+		...tools,
+		sections,
 		element(
 			"footer",
 			"card-foot",
@@ -662,28 +1040,13 @@ function renderConfig(options) {
 			});
 			if (state.page !== "config" || state.group !== group) return;
 			state.dirty = false;
-			if (group === "site" || group === "advanced-site") updateSite(updated);
+			if (group === initialGroup) updateSite(updated);
 			renderConfig(updated);
 			announce("已保存站点配置。");
 			view.querySelector("button[type=submit]").focus();
 		}, save);
 	});
-	const tools = [];
-	if (advancedView(group)) {
-		const filter = element("input");
-		filter.id = "config-filter";
-		filter.type = "search";
-		const label = element("label", "", "筛选设置项");
-		label.htmlFor = filter.id;
-		filter.addEventListener("input", () => {
-			const query = filter.value.trim().toLowerCase();
-			for (const item of fields.querySelectorAll("[data-field]")) {
-				item.hidden = !item.dataset.field.toLowerCase().includes(query);
-			}
-		});
-		tools.push(moduleSelector(element("div", "field", label, filter)));
-	}
-	view.replaceChildren(configNavigation(), ...tools, form);
+	renderSettings(form);
 }
 
 function createText(kind) {
@@ -702,6 +1065,13 @@ function createText(kind) {
 			name: `${published.replace(" ", "-").replaceAll(":", "")}.md`,
 			content: `---\npublished: ${published}\n---\n\n`,
 			create: true,
+		};
+	if (kind === "projects")
+		return {
+			name: "",
+			content: "",
+			create: true,
+			project: { title: "", published: published.slice(0, 10), draft: true },
 		};
 	return {
 		name: "",
@@ -728,27 +1098,247 @@ function chooseFile(accept, action) {
 	input.click();
 }
 
+function projectForm(data, create) {
+	const base = element(
+		"fieldset",
+		"record project-properties",
+		element("legend", "", "项目资料"),
+	);
+	const grid = element("div", "fields");
+	const more = element(
+		"details",
+		"project-more",
+		element("summary", "", "排序、链接和其他属性"),
+	);
+	const advanced = element("div", "fields");
+	const inputs = {};
+	function inputFor(key, label, type = "text", target = grid) {
+		const input = element(type === "textarea" ? "textarea" : "input");
+		input.id = `project-${key}`;
+		if (type === "textarea") input.rows = 3;
+		else input.type = type;
+		if (type === "number") input.step = "any";
+		if (type === "checkbox") input.checked = Boolean(data[key]);
+		else
+			input.value =
+				key === "tags" ? (data.tags ?? []).join("\n") : (data[key] ?? "");
+		const caption = element(
+			"label",
+			type === "checkbox" ? "toggle" : "",
+			label,
+		);
+		caption.htmlFor = input.id;
+		const slot = element(
+			"div",
+			type === "textarea" ? "field wide" : "field",
+			caption,
+		);
+		if (type === "checkbox") caption.append(input);
+		else slot.append(input);
+		input.addEventListener("input", changed);
+		target.append(slot);
+		inputs[key] = input;
+		return slot;
+	}
+	inputFor("title", "项目名称");
+	inputFor("published", "发布日期", "date");
+	inputs.title.required = inputs.published.required = true;
+	const status = translatedSelect(
+		{ ...projectStatuses, __custom: "自定义状态" },
+		Object.hasOwn(projectStatuses, data.status ?? "")
+			? (data.status ?? "")
+			: "__custom",
+	);
+	status.id = "project-status-select";
+	const statusCaption = element("label", "", "项目状态");
+	statusCaption.htmlFor = status.id;
+	grid.append(element("div", "field", statusCaption, status));
+	inputFor("draft", "设为草稿", "checkbox").append(
+		help("草稿会从公开项目列表中隐藏。"),
+	);
+	const customStatus = inputFor("status", "自定义状态名称");
+	inputs.status.required = true;
+	function updateStatus() {
+		customStatus.hidden = inputs.status.disabled = status.value !== "__custom";
+	}
+	updateStatus();
+	status.addEventListener("change", () => {
+		updateStatus();
+		changed();
+	});
+	inputFor("description", "项目简介", "textarea");
+
+	const cover = inputFor("image", "封面地址");
+	cover.classList.add("wide");
+	inputs.image.placeholder = "图片网址、公共路径或项目相对路径";
+	const upload = button("上传封面", { icon: "image" });
+	upload.addEventListener("click", () => {
+		const generation = state.generation;
+		chooseFile(".avif,.gif,.jpeg,.jpg,.png,.webp", (file) =>
+			withFeedback(async () => {
+				if (file.size > 12 * 1024 * 1024)
+					throw new Error("封面图片超过 12 MB。");
+				const { url } = await request(fileApi("media", file.name, "media"), {
+					method: "PUT",
+					body: file,
+					headers: { "Content-Type": "application/octet-stream" },
+				});
+				if (generation !== state.generation) return;
+				inputs.image.value = url;
+				changed();
+				announce("封面已上传，保存项目后生效。");
+			}, upload),
+		);
+	});
+	cover.append(element("div", "project-cover-input", inputs.image, upload));
+	inputFor("order", "排序权重（越大越靠前）", "number", advanced);
+	inputFor("slug", "自定义链接路径", "text", advanced);
+	inputFor("lang", "页面语言", "text", advanced);
+	inputs.lang.placeholder = "例如 zh_CN";
+	inputFor("tags", "标签（每行一个）", "textarea", advanced);
+	const list = element("div", "array-rows");
+	const links = new Map();
+	let count = 0;
+	function addLink(link = {}) {
+		const row = element("fieldset", "record");
+		const title = element("legend", "", link.label || "新链接");
+		const fields = element("div", "fields");
+		const values = {};
+		const id = ++count;
+		for (const [key, label] of [
+			["label", "链接文字"],
+			["value", "链接地址"],
+			["icon", "图标（可选）"],
+		]) {
+			const input = element("input");
+			input.id = `project-link-${id}-${key}`;
+			input.value = link[key] ?? "";
+			input.required = key !== "icon";
+			input.addEventListener("input", () => {
+				title.textContent = values.label.value || "新链接";
+				changed();
+			});
+			const caption = element("label", "", label);
+			caption.htmlFor = input.id;
+			values[key] = input;
+			fields.append(element("div", "field", caption, input));
+		}
+		const remove = button("移除链接", { style: "danger" });
+		remove.addEventListener("click", () => {
+			links.delete(row);
+			row.remove();
+			changed();
+			add.focus();
+		});
+		row.append(title, fields, element("div", "record-actions", remove));
+		links.set(row, values);
+		list.append(row);
+		return values.label;
+	}
+	const add = button("添加链接", { icon: "plus" });
+	add.addEventListener("click", () => {
+		addLink().focus();
+		changed();
+	});
+	for (const link of data.link ?? []) addLink(link);
+	more.append(
+		advanced,
+		element("div", "array-editor", element("h4", "", "项目链接"), list, add),
+	);
+	base.append(grid, more);
+	base.addEventListener(
+		"invalid",
+		(event) => {
+			if (more.contains(event.target)) more.open = true;
+		},
+		true,
+	);
+
+	function values() {
+		return {
+			title: inputs.title.value.trim(),
+			published: inputs.published.value,
+			description: inputs.description.value.trim(),
+			image: inputs.image.value.trim(),
+			status:
+				status.value === "__custom" ? inputs.status.value.trim() : status.value,
+			draft: inputs.draft.checked,
+			order: inputs.order.value === "" ? null : inputs.order.valueAsNumber,
+			slug: inputs.slug.value.trim(),
+			lang: inputs.lang.value.trim(),
+			tags: inputs.tags.value
+				.split("\n")
+				.map((tag) => tag.trim())
+				.filter(Boolean),
+			link: Array.from(links.values(), (row) =>
+				Object.fromEntries(
+					Object.entries(row).map(([key, input]) => [key, input.value.trim()]),
+				),
+			),
+		};
+	}
+	const initial = values();
+	let suggestedTitle = "";
+	return {
+		node: base,
+		read: () =>
+			Object.fromEntries(
+				Object.entries(values()).filter(([key, value]) =>
+					create
+						? value !== "" &&
+							value !== null &&
+							(!Array.isArray(value) || value.length > 0)
+						: JSON.stringify(value) !== JSON.stringify(initial[key]),
+				),
+			),
+		suggestTitle(title) {
+			if (inputs.title.value === suggestedTitle) {
+				inputs.title.value = suggestedTitle = title;
+			}
+		},
+	};
+}
+
 function renderDocuments() {
 	const kind = state.page;
 	const current = state.document;
-	const article = kind === "posts";
-	const singular = article ? "文章" : "说说";
+	const isProject = kind === "projects";
+	const singular = kind === "posts" ? "文章" : isProject ? "项目" : "说说";
 	const search = element("input");
 	search.type = "search";
-	search.placeholder = "按文件名搜索";
+	search.placeholder = isProject ? "按名称或文件名搜索" : "按文件名搜索";
 	search.setAttribute("aria-label", `搜索${singular}文件`);
 	const list = element("div", "file-list");
 	function renderList() {
+		const query = search.value.trim().toLowerCase();
 		const visible = state.files.filter((file) =>
-			file.name.toLowerCase().includes(search.value.trim().toLowerCase()),
+			[file.name, file.title].some((value) =>
+				value?.toLowerCase().includes(query),
+			),
 		);
 		const items = visible.map((file) => {
 			const name = element(
 				"span",
 				"",
-				file.name,
-				element("small", "", dateFormat.format(new Date(file.modified))),
+				file.title || file.name,
+				element(
+					"small",
+					"",
+					file.title ? file.name : dateFormat.format(new Date(file.modified)),
+				),
 			);
+			if (isProject && (file.status || file.draft)) {
+				const status = Object.hasOwn(projectStatuses, file.status)
+					? projectStatuses[file.status]
+					: file.status;
+				name.append(
+					element(
+						"small",
+						"",
+						[file.draft && "草稿", status].filter(Boolean).join(" · "),
+					),
+				);
+			}
 			const item = element("button", "file", name, icon("chevron"));
 			item.type = "button";
 			item.setAttribute("aria-pressed", String(file.name === current?.name));
@@ -807,6 +1397,15 @@ function renderDocuments() {
 				if (state.page !== kind) return;
 				state.generation++;
 				state.document = { name: file.name, content, create: true };
+				if (
+					isProject &&
+					!/^\uFEFF?(?:[ \t\r\n]*\n)?(?:---|\+\+\+)[ \t]*\r?\n/.test(content)
+				) {
+					state.document.project = {
+						...createText(kind).project,
+						title: file.name.replace(/\.md$/i, ""),
+					};
+				}
 				state.dirty = true;
 				renderDocuments();
 			}, importMd),
@@ -841,78 +1440,78 @@ function renderDocuments() {
 		name.value = current.name;
 		name.required = true;
 		name.readOnly = !current.create;
-		name.placeholder = article ? "example.md 或 guide/index.md" : "我的说说.md";
+		name.placeholder = isProject
+			? "my-project.md"
+			: kind === "posts"
+				? "example.md 或 guide/index.md"
+				: "我的说说.md";
 		const nameLabel = element("label", "", "文件名");
 		nameLabel.htmlFor = name.id;
-		const source = element("textarea", "source");
-		source.id = "document-source";
-		source.value = current.content;
-		source.required = true;
-		source.readOnly = Boolean(current.readOnly);
-		source.spellcheck = false;
-		const sourceLabel = element("label", "", "Markdown 内容");
-		sourceLabel.htmlFor = source.id;
+		const project =
+			current.project && projectForm(current.project, current.create);
+		const source = markdownEditor({
+			id: "document-source",
+			value: current.content,
+			readOnly: Boolean(current.readOnly),
+			request,
+			changed,
+			showProperties: !project,
+		});
 		const fields = element(
 			"div",
 			"card-body editor-fields",
 			element("div", "field", nameLabel, name),
-			element("div", "field", sourceLabel, source),
+			...(project ? [project.node] : []),
+			source.editor,
 		);
 		name.addEventListener("input", () => {
+			if (isProject && current.create)
+				project?.suggestTitle(
+					name.value.trim().replace(/\.md$/i, "").split("/").at(-1),
+				);
 			if (current.suggestTitle && source.value === current.content) {
 				const suggested = name.value
 					.trim()
 					.replace(/\.md$/i, "")
 					.split("/")
 					.at(-1);
-				source.value = current.content = current.content.replace(
-					/^title: .+$/m,
-					`title: ${JSON.stringify(suggested || "未命名文章")}`,
-				);
+				source.setSuggestedTitle(suggested || "未命名文章");
+				current.content = source.value;
 			}
 			changed();
 		});
-		source.addEventListener("input", changed);
-		if (current.readOnly) {
-			form.append(
-				fields,
-				element(
-					"footer",
-					"card-foot",
-					help("MDX 包含组件代码，后台仅提供查看。"),
-				),
-			);
-		} else {
+		const footer = element(
+			"footer",
+			"card-foot",
+			help(
+				current.readOnly ? "MDX 正文为只读。" : "保存到项目 Markdown 文件。",
+			),
+		);
+		if (!current.create) {
+			const remove = button("删除", { style: "danger" });
+			remove.addEventListener("click", () => {
+				if (!window.confirm(`确认删除 ${current.name}？`)) return;
+				void withFeedback(async () => {
+					const generation = state.generation;
+					await request(fileApi(kind, current.name), {
+						method: "DELETE",
+						json: { revision: current.revision },
+					});
+					if (generation !== state.generation) return;
+					state.dirty = false;
+					await navigate(kind);
+					announce("文件已删除。");
+				}, remove);
+			});
+			footer.append(remove);
+		}
+		if (!current.readOnly) {
 			const save = button(`保存${singular}`, {
 				type: "submit",
 				style: "primary",
 				icon: "save",
 			});
-			const footer = element(
-				"footer",
-				"card-foot",
-				help("保存到项目 Markdown 文件。"),
-			);
-			if (!current.create) {
-				const remove = button("删除", { style: "danger" });
-				remove.addEventListener("click", () => {
-					if (!window.confirm(`确认删除 ${current.name}？`)) return;
-					void withFeedback(async () => {
-						const generation = state.generation;
-						await request(fileApi(kind, current.name), {
-							method: "DELETE",
-							json: { revision: current.revision },
-						});
-						if (generation !== state.generation) return;
-						state.dirty = false;
-						await navigate(kind);
-						announce("文件已删除。");
-					}, remove);
-				});
-				footer.append(remove);
-			}
 			footer.append(save);
-			form.append(fields, footer);
 			form.addEventListener("submit", (event) => {
 				event.preventDefault();
 				void withFeedback(async () => {
@@ -925,6 +1524,7 @@ function renderDocuments() {
 							content: source.value,
 							create: Boolean(current.create),
 							revision: current.revision,
+							...(project && { project: project.read() }),
 						},
 					});
 					if (generation !== state.generation) return;
@@ -939,6 +1539,7 @@ function renderDocuments() {
 				}, save);
 			});
 		}
+		form.append(fields, footer);
 		editor.append(form);
 	}
 	view.replaceChildren(element("div", "split", index, editor));
@@ -1116,12 +1717,12 @@ byId("go-publish").addEventListener(
 );
 byId("brand").addEventListener("click", (event) => {
 	event.preventDefault();
-	void navigate("config", "site", true);
+	void navigate("config", initialGroup, true);
 });
 for (const nav of document.querySelectorAll("[data-route]")) {
 	nav.addEventListener("click", () => {
-		if (state.page !== nav.dataset.route)
-			void navigate(nav.dataset.route, "site", true);
+		if (!nav.hasAttribute("aria-current"))
+			void navigate(nav.dataset.route, initialGroup, true);
 	});
 }
 byId("theme").addEventListener("click", () => {
