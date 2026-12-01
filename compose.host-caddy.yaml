@@ -1,0 +1,7 @@
+# 由宿主机 Caddy 处理公网 HTTPS，容器内的 Caddy 只提供回环 HTTP。
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:9080:80"
+    volumes:
+      - ./deploy/admin/Caddyfile.http:/etc/caddy/Caddyfile:ro
