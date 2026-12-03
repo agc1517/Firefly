@@ -1,9 +1,12 @@
+import { readDraft, removeDraft, storeDraft } from "./drafts.js";
 import { galleryManager } from "./gallery.js";
 import { markdownEditor } from "./markdown-editor.js";
 import { button, cardHeader, element, help, icon } from "./ui.js";
 
 const byId = (id) => document.getElementById(id);
 const view = byId("view");
+const android = /\bFireflyAdminAndroid\//.test(navigator.userAgent);
+const androidPublishPage = "firefly-admin-android-publish";
 const pages = {
 	config: ["设置", "管理站点、组件、页面和媒体设置。"],
 	posts: ["文章", "编辑 Markdown 文章，保存后即可在后台发布。"],
@@ -51,7 +54,10 @@ const state = {
 	files: [],
 };
 let publishTimer;
+let publishQuery = 0;
 let noticeTimer;
+let draftTimer;
+let documentCheckpoint;
 
 function inlineFeedback(text = "") {
 	byId("main-feedback").textContent = text;
@@ -68,9 +74,20 @@ function announce(text) {
 }
 function changed() {
 	state.dirty = true;
+	if (documentCheckpoint) {
+		clearTimeout(draftTimer);
+		draftTimer = setTimeout(checkpointDraft, 300);
+	}
+}
+function checkpointDraft() {
+	clearTimeout(draftTimer);
+	if (!state.dirty) return;
+	documentCheckpoint?.();
 }
 function mayLeave() {
-	return !state.dirty || window.confirm("有尚未保存的修改，确定离开？");
+	if (!state.dirty) return true;
+	checkpointDraft();
+	return window.confirm("有尚未保存到服务器的修改，确定离开？");
 }
 function setTheme(value) {
 	const mode =
@@ -89,6 +106,8 @@ function showSession(active) {
 	byId("login").hidden = active;
 	byId("shell").hidden = !active;
 	if (!active) {
+		checkpointDraft();
+		documentCheckpoint = undefined;
 		clearTimeout(publishTimer);
 		state.dirty = false;
 		state.generation++;
@@ -193,8 +212,13 @@ function controlValue(field, control) {
 async function navigate(page, group = initialGroup, focus = false) {
 	if (!mayLeave()) return;
 	clearTimeout(publishTimer);
+	documentCheckpoint = undefined;
 	state.dirty = false;
 	state.page = page;
+	if (android) {
+		if (page === "publish") localStorage.setItem(androidPublishPage, "1");
+		else localStorage.removeItem(androidPublishPage);
+	}
 	state.group = group;
 	state.document = null;
 	const generation = ++state.generation;
@@ -1299,7 +1323,19 @@ function projectForm(data, create) {
 	};
 }
 
-function renderDocuments() {
+function closeDocument() {
+	if (!mayLeave()) return;
+	state.generation++;
+	state.document = null;
+	state.dirty = false;
+	renderDocuments();
+	const heading = view.querySelector(".document-list h2");
+	heading.tabIndex = -1;
+	heading.focus();
+}
+
+function renderDocuments(restored) {
+	documentCheckpoint = undefined;
 	const kind = state.page;
 	const current = state.document;
 	const isProject = kind === "projects";
@@ -1351,7 +1387,10 @@ function renderDocuments() {
 					state.dirty = false;
 					state.document = data;
 					renderDocuments();
-					byId("document-source").focus();
+					const target = matchMedia("(max-width: 690px)").matches
+						? byId("document-back")
+						: byId("document-source");
+					target.focus();
 				}, item);
 			});
 			return item;
@@ -1378,9 +1417,32 @@ function renderDocuments() {
 		list,
 	);
 	const create = button(`新建${singular}`, { icon: "plus", style: "primary" });
+	const newDraft = button("继续本地草稿");
+	let hasNewDraft = false;
+	newDraft.hidden = true;
+	void readDraft(kind, "")
+		.then((draft) => {
+			if (!draft || !index.isConnected) return;
+			hasNewDraft = true;
+			newDraft.hidden = false;
+			newDraft.addEventListener("click", () => {
+				if (!mayLeave()) return;
+				state.generation++;
+				state.document = createText(kind);
+				state.dirty = true;
+				renderDocuments(draft);
+				byId("document-back").focus();
+			});
+		})
+		.catch(() => {});
 	const importMd = button("导入 Markdown");
 	create.addEventListener("click", () => {
 		if (!mayLeave()) return;
+		if (
+			hasNewDraft &&
+			!window.confirm("新建内容将替换此栏目已有的本地新建草稿。继续？")
+		)
+			return;
 		state.generation++;
 		state.dirty = false;
 		state.document = createText(kind);
@@ -1389,6 +1451,11 @@ function renderDocuments() {
 	});
 	importMd.addEventListener("click", () => {
 		if (!mayLeave()) return;
+		if (
+			hasNewDraft &&
+			!window.confirm("导入内容将替换此栏目已有的本地新建草稿。继续？")
+		)
+			return;
 		chooseFile(".md,text/markdown", (file) =>
 			withFeedback(async () => {
 				if (!/\.md$/i.test(file.name) || file.size > 2 * 1024 * 1024)
@@ -1408,10 +1475,20 @@ function renderDocuments() {
 				}
 				state.dirty = true;
 				renderDocuments();
+				checkpointDraft();
 			}, importMd),
 		);
 	});
 	const actions = element("div", "actions", importMd, create);
+	if (!current) {
+		actions.prepend(newDraft);
+		index.firstElementChild.append(actions);
+	}
+	const back = button(`返回${singular}列表`);
+	back.id = "document-back";
+	back.classList.add("document-back");
+	back.addEventListener("click", closeDocument);
+	if (current) actions.prepend(back);
 	const editor = element(
 		"section",
 		"card",
@@ -1422,7 +1499,7 @@ function renderDocuments() {
 					: `编辑${singular}`
 				: "Markdown 编辑",
 			"",
-			actions,
+			...(current ? [actions] : []),
 		),
 	);
 	if (!current) {
@@ -1437,7 +1514,7 @@ function renderDocuments() {
 		const form = element("form");
 		const name = element("input");
 		name.id = "document-name";
-		name.value = current.name;
+		name.value = restored?.filename ?? current.name;
 		name.required = true;
 		name.readOnly = !current.create;
 		name.placeholder = isProject
@@ -1447,11 +1524,11 @@ function renderDocuments() {
 				: "我的说说.md";
 		const nameLabel = element("label", "", "文件名");
 		nameLabel.htmlFor = name.id;
-		const project =
-			current.project && projectForm(current.project, current.create);
+		const projectData = restored ? restored.project : current.project;
+		const project = projectData && projectForm(projectData, current.create);
 		const source = markdownEditor({
 			id: "document-source",
-			value: current.content,
+			value: restored?.content ?? current.content,
 			readOnly: Boolean(current.readOnly),
 			request,
 			changed,
@@ -1480,13 +1557,80 @@ function renderDocuments() {
 			}
 			changed();
 		});
-		const footer = element(
-			"footer",
-			"card-foot",
-			help(
-				current.readOnly ? "MDX 正文为只读。" : "保存到项目 Markdown 文件。",
-			),
+		const footer = element("footer", "card-foot");
+		const draftStatus = element(
+			"span",
+			"help",
+			restored ? "已恢复本地草稿。" : "",
 		);
+		draftStatus.setAttribute("role", "status");
+		footer.append(current.readOnly ? help("MDX 正文为只读。") : draftStatus);
+		const draftKey = current.create ? "" : current.name;
+		const formData = () => ({
+			content: source.value,
+			create: Boolean(current.create),
+			revision: current.revision,
+			...(project && { project: project.read() }),
+		});
+		if (!current.readOnly) {
+			documentCheckpoint = () => {
+				const draft = { filename: name.value, ...formData() };
+				void storeDraft(kind, draftKey, draft).then(
+					() => {
+						draftStatus.textContent = "本地草稿已保存。";
+					},
+					() => {
+						draftStatus.textContent = "无法保存到本机，请尝试保存到服务器。";
+					},
+				);
+			};
+			if (!restored) {
+				void readDraft(kind, draftKey)
+					.then((draft) => {
+						if (!draft || !form.isConnected || state.dirty) return;
+						const conflict = draft.revision !== current.revision;
+						const restore = button(conflict ? "载入旧草稿…" : "恢复本地草稿");
+						const discard = button("删除本地草稿");
+						const panel = element(
+							"div",
+							"card-body draft-recovery",
+							help(
+								conflict
+									? "服务器已有更新，本地保留了此前编辑的内容。"
+									: "此设备上有未提交的草稿。",
+							),
+							element("div", "actions", restore, discard),
+						);
+						restore.addEventListener("click", () => {
+							if (
+								state.dirty &&
+								!window.confirm("将本地草稿载入编辑器并替换当前输入？")
+							)
+								return;
+							if (
+								conflict &&
+								!window.confirm(
+									"载入旧草稿后，请核对内容。再次保存会覆盖当前服务器版本。确定继续？",
+								)
+							)
+								return;
+							state.dirty = true;
+							renderDocuments(draft);
+							checkpointDraft();
+							byId("document-back").focus();
+						});
+						discard.addEventListener("click", () => {
+							if (!window.confirm("删除此设备上保存的草稿？")) return;
+							void withFeedback(async () => {
+								await removeDraft(kind, draftKey);
+								panel.remove();
+							}, discard);
+						});
+						form.prepend(panel);
+					})
+					.catch(() => {});
+			}
+		}
 		if (!current.create) {
 			const remove = button("删除", { style: "danger" });
 			remove.addEventListener("click", () => {
@@ -1497,6 +1641,7 @@ function renderDocuments() {
 						method: "DELETE",
 						json: { revision: current.revision },
 					});
+					await removeDraft(kind, draftKey).catch(console.error);
 					if (generation !== state.generation) return;
 					state.dirty = false;
 					await navigate(kind);
@@ -1518,31 +1663,56 @@ function renderDocuments() {
 					const generation = state.generation;
 					let filename = name.value.trim();
 					if (current.create && !/\.md$/i.test(filename)) filename += ".md";
-					const saved = await request(fileApi(kind, filename), {
-						method: "PUT",
-						json: {
-							content: source.value,
-							create: Boolean(current.create),
-							revision: current.revision,
-							...(project && { project: project.read() }),
-						},
-					});
+					checkpointDraft();
+					form.inert = true;
+					let saved;
+					try {
+						saved = await request(fileApi(kind, filename), {
+							method: "PUT",
+							json: formData(),
+						});
+					} finally {
+						form.inert = false;
+					}
 					if (generation !== state.generation) return;
 					state.dirty = false;
 					state.document = saved;
-					state.files = await request(`/api/files?kind=${kind}`);
-					if (generation !== state.generation) return;
+					if (current.create) {
+						state.files = [
+							{
+								name: saved.name,
+								title: saved.project?.title,
+								modified: new Date().toISOString(),
+							},
+							...state.files,
+						];
+					}
+					const cleanup = removeDraft(kind, draftKey);
 					renderDocuments();
-					inlineFeedback();
 					announce(`${singular}已保存。`);
-					view.querySelector("button[type=submit]").focus();
+					view
+						.querySelector("button[type=submit]")
+						?.focus({ preventScroll: true });
+					await cleanup.catch(console.error);
+					const files = await request(`/api/files?kind=${kind}`).catch(
+						() => null,
+					);
+					if (files && generation === state.generation) state.files = files;
 				}, save);
 			});
 		}
 		form.append(fields, footer);
 		editor.append(form);
 	}
-	view.replaceChildren(element("div", "split", index, editor));
+	const split = element(
+		"div",
+		current ? "split document-split has-document" : "split document-split",
+		index,
+		editor,
+	);
+	index.classList.add("document-list");
+	editor.classList.add("document-editor");
+	view.replaceChildren(split);
 }
 
 function renderMedia() {
@@ -1626,11 +1796,21 @@ function renderMedia() {
 }
 
 async function refreshPublish(generation) {
-	const data = await request("/api/publish");
-	if (generation !== state.generation) return;
-	renderPublish(data, generation);
+	clearTimeout(publishTimer);
+	const query = ++publishQuery;
+	try {
+		const data = await request("/api/publish");
+		if (generation !== state.generation || query !== publishQuery) return;
+		inlineFeedback();
+		renderPublish(data, generation);
+	} catch (error) {
+		if (generation !== state.generation || query !== publishQuery) return;
+		inlineFeedback(error.message);
+		publishTimer = setTimeout(() => void refreshPublish(generation), 4000);
+	}
 }
 function renderPublish(data, generation) {
+	clearTimeout(publishTimer);
 	const labels = {
 		idle: "等待发布",
 		building: "正在构建",
@@ -1646,6 +1826,13 @@ function renderPublish(data, generation) {
 		? `当前线上版本发布于 ${dateFormat.format(new Date(data.publishedAt))}`
 		: "尚未发布站点。";
 	const summary = element("div", "publish-summary", status, help(current));
+	const siteLink = byId("site-link");
+	if (data.phase === "success" && !siteLink.hidden) {
+		const link = siteLink.cloneNode(true);
+		link.removeAttribute("id");
+		link.className = "button";
+		summary.append(link);
+	}
 	const logs = element("pre", "publish-log", data.log || "等待构建输出…");
 	logs.setAttribute("aria-label", "构建日志");
 	logs.tabIndex = 0;
@@ -1669,21 +1856,35 @@ function renderPublish(data, generation) {
 	publish.addEventListener("click", () => {
 		if (!window.confirm("构建并发布所有已保存的变更？")) return;
 		void withFeedback(async () => {
-			const running = await request("/api/publish", { method: "POST" });
-			if (generation === state.generation) renderPublish(running, generation);
+			clearTimeout(publishTimer);
+			publishQuery++;
+			try {
+				const running = await request("/api/publish", { method: "POST" });
+				if (generation === state.generation) renderPublish(running, generation);
+			} catch (error) {
+				if (generation !== state.generation) return;
+				publishTimer = setTimeout(() => void refreshPublish(generation), 4000);
+				throw error;
+			}
 		}, publish);
 	});
 	if (data.phase === "building") {
-		publishTimer = setTimeout(
-			() => void withFeedback(() => refreshPublish(generation)),
-			1400,
-		);
+		publishTimer = setTimeout(() => void refreshPublish(generation), 1400);
 	}
 }
 
 function enter() {
 	showSession(true);
-	void navigate("config");
+	if (!android) {
+		void navigate("config");
+		return;
+	}
+	void navigate(localStorage.getItem(androidPublishPage) ? "publish" : "posts");
+	void request(`/api/config/${initialGroup}`)
+		.then((options) => {
+			if (state.loaded) updateSite(options);
+		})
+		.catch(() => {});
 }
 byId("login-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
@@ -1732,8 +1933,37 @@ byId("theme").addEventListener("click", () => {
 	setTheme(next);
 });
 window.addEventListener("beforeunload", (event) => {
-	if (state.dirty) event.preventDefault();
+	if (state.dirty) {
+		checkpointDraft();
+		event.preventDefault();
+	}
 });
+function refreshIfPublishing() {
+	if (state.loaded && state.page === "publish")
+		void refreshPublish(state.generation);
+}
+document.addEventListener("visibilitychange", () => {
+	if (document.hidden) checkpointDraft();
+	else refreshIfPublishing();
+});
+window.addEventListener("online", refreshIfPublishing);
+window.addEventListener("firefly-admin-pause", checkpointDraft);
+window.addEventListener("firefly-admin-resume", refreshIfPublishing);
+if (android) {
+	window.fireflyAdminBack = () => {
+		if (!state.loaded) return false;
+		if (
+			state.document &&
+			["posts", "dynamic", "projects"].includes(state.page)
+		) {
+			closeDocument();
+			return true;
+		}
+		if (state.page === "posts") return false;
+		void navigate("posts", initialGroup, true);
+		return true;
+	};
+}
 setTheme(localStorage.getItem("firefly-admin-theme"));
 request("/api/session").then(
 	({ active }) => {

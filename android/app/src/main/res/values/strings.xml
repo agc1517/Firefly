@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Blog管理</string>
+    <string name="connect">连接</string>
+    <string name="admin_tab">后台</string>
+    <string name="blog_tab">博客</string>
+    <string name="configure_address">设置地址</string>
+    <string name="admin_settings">设置</string>
+    <string name="server_settings">后台地址</string>
+    <string name="server_hint">https://admin.yosora.wang</string>
+    <string name="server_description">填写你信任的管理后台 HTTPS 地址。</string>
+    <string name="server_invalid">请输入 HTTPS 后台域名，可包含端口。</string>
+    <string name="blog_settings">博客地址</string>
+    <string name="blog_hint">https://blog.yosora.wang</string>
+    <string name="blog_description">在 App 内浏览公开博客。可以从后台读取站点地址，也可以手动填写。</string>
+    <string name="blog_invalid">请输入公开博客的 HTTPS 地址。博客和后台需使用不同的域名或端口。</string>
+    <string name="blog_connection_error">无法连接博客</string>
+    <string name="login_settings">自动登录</string>
+    <string name="admin_password">管理密码</string>
+    <string name="login_description">密码验证成功后会加密保存在这台手机上，用于自动登录当前后台。</string>
+    <string name="save_and_login">登录并保存密码</string>
+    <string name="saving_login">正在登录…</string>
+    <string name="forget_password">清除密码</string>
+    <string name="password_forgotten">已清除保存的密码。</string>
+    <string name="password_required">请输入管理密码。</string>
+    <string name="password_saved">密码已保存，已启用自动登录。</string>
+    <string name="password_storage_failed">已登录，手机未能保存密码。</string>
+    <string name="saved_password_invalid">保存的密码已失效，请重新设置自动登录。</string>
+    <string name="password_invalid">管理密码不正确。</string>
+    <string name="login_rate_limited">尝试次数过多，请稍后再试。</string>
+    <string name="login_failed">暂时无法登录，请检查网络和后台地址。</string>
+    <string name="login_in_progress">正在自动登录，请稍后再试。</string>
+    <string name="server_change_title">更换后台地址</string>
+    <string name="server_change_message">更换地址会关闭当前页面。请先保存正在编辑的内容。</string>
+    <string name="connection_error">无法连接管理后台</string>
+    <string name="connection_description">检查网络和站点地址后重试。</string>
+    <string name="retry">重试</string>
+    <string name="browser_unavailable">没有可打开链接的浏览器。</string>
+    <string name="picker_unavailable">无法打开文件选择器。</string>
+    <string name="picker_invalid">无法读取所选文件，请重新选择。</string>
+    <string name="close_title">退出 Blog管理？</string>
+    <string name="close_message">如果有尚未保存的内容，请先返回编辑页保存。</string>
+    <string name="close">退出</string>
+</resources>
