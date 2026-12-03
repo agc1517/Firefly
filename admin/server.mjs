@@ -66,7 +66,7 @@ const sessionLength = 8 * 60 * 60;
 const sessions = new Map();
 let loginFailures = { count: 0, until: 0 };
 let writing = false;
-const publisher = createPublisher(
+const publisher = await createPublisher(
 	workspace,
 	path.resolve(
 		process.env.FIREFLY_PUBLISH_DIR ?? path.join(workspace, ".firefly-publish"),
@@ -78,6 +78,7 @@ const staticFiles = new Map([
 	["/style.css", ["admin/public/style.css", "text/css; charset=utf-8"]],
 	["/app.js", ["admin/public/app.js", "text/javascript; charset=utf-8"]],
 	["/ui.js", ["admin/public/ui.js", "text/javascript; charset=utf-8"]],
+	["/drafts.js", ["admin/public/drafts.js", "text/javascript; charset=utf-8"]],
 	[
 		"/markdown-editor.js",
 		["admin/public/markdown-editor.js", "text/javascript; charset=utf-8"],
@@ -429,7 +430,7 @@ async function serve(request, response) {
 	if (pathname === "/api/publish" && method === "POST") {
 		if (publisher.busy || writing)
 			throw new RequestError(409, "后台正在写入或发布，请稍后再试。");
-		publisher.start();
+		await publisher.start();
 		return json(response, await publisher.status(), 202);
 	}
 	throw new RequestError(404, "找不到请求的资源。");

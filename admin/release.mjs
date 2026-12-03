@@ -4,12 +4,14 @@ import {
 	cp,
 	lstat,
 	mkdir,
+	readFile,
 	readdir,
 	readlink,
 	rename,
 	rm,
 	stat,
 	symlink,
+	writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -79,15 +81,56 @@ async function prune(versions, current, previous) {
 	}
 }
 
-export function createPublisher(root, releaseRoot) {
-	let log = "";
-	let phase = "idle";
-	let started = null;
-	let finished = null;
+export async function createPublisher(root, releaseRoot) {
 	const live = path.join(releaseRoot, "current");
+	const stateFile = path.join(releaseRoot, "publish-status.json");
+	let job = { id: null, phase: "idle", started: null, finished: null, log: "" };
+
+	async function persist(status) {
+		await mkdir(releaseRoot, { recursive: true });
+		const temporary = path.join(releaseRoot, `.publish-${randomUUID()}.json`);
+		try {
+			await writeFile(temporary, JSON.stringify(status), {
+				flag: "wx",
+				mode: 0o600,
+			});
+			await rename(temporary, stateFile);
+		} finally {
+			await rm(temporary, { force: true }).catch(console.error);
+		}
+	}
+
+	try {
+		const saved = JSON.parse(await readFile(stateFile, "utf8"));
+		if (
+			saved &&
+			typeof saved.id === "string" &&
+			/^\d{13}-[a-f0-9-]{36}$/.test(saved.id) &&
+			["building", "success", "failure"].includes(saved.phase) &&
+			typeof saved.log === "string"
+		)
+			job = saved;
+	} catch (error) {
+		if (error.code !== "ENOENT") console.error(error);
+	}
+	if (job.phase === "building") {
+		const active = await readlink(live).catch((error) => {
+			if (error.code !== "ENOENT") console.error(error);
+			return "";
+		});
+		const promoted = path.basename(active) === job.id;
+		job.phase = promoted ? "success" : "failure";
+		job.finished = new Date().toISOString();
+		append(
+			promoted
+				? "\n管理后台重启，已确认该版本已上线。\n"
+				: "\n管理后台重启，发布任务中断。请检查当前线上版本后重试。\n",
+		);
+		await persist(job).catch(console.error);
+	}
 
 	function append(value) {
-		log = (log + value).slice(-32_000);
+		job.log = (job.log + value).slice(-32_000);
 	}
 
 	function build() {
@@ -115,7 +158,7 @@ export function createPublisher(root, releaseRoot) {
 
 	async function publish() {
 		const versions = path.join(releaseRoot, "versions");
-		const name = `${Date.now()}-${randomUUID()}`;
+		const name = job.id;
 		const staged = path.join(versions, name);
 		let promoted = false;
 		try {
@@ -149,20 +192,35 @@ export function createPublisher(root, releaseRoot) {
 			if (!promoted)
 				await rm(staged, { recursive: true, force: true }).catch(console.error);
 		} finally {
-			finished = new Date().toISOString();
-			phase = promoted ? "success" : "failure";
+			const completed = {
+				...job,
+				phase: promoted ? "success" : "failure",
+				finished: new Date().toISOString(),
+			};
+			await persist(completed).catch(console.error);
+			job = completed;
 		}
 	}
 
 	return {
 		get busy() {
-			return phase === "building";
+			return job.phase === "building";
 		},
-		start() {
-			phase = "building";
-			started = new Date().toISOString();
-			finished = null;
-			log = "";
+		async start() {
+			const previous = job;
+			job = {
+				id: `${Date.now()}-${randomUUID()}`,
+				phase: "building",
+				started: new Date().toISOString(),
+				finished: null,
+				log: "",
+			};
+			try {
+				await persist(job);
+			} catch (error) {
+				job = previous;
+				throw error;
+			}
 			void publish();
 		},
 		async status() {
@@ -173,10 +231,11 @@ export function createPublisher(root, releaseRoot) {
 				},
 			);
 			return {
-				phase,
-				started,
-				finished,
-				log: stripVTControlCharacters(log),
+				id: job.id,
+				phase: job.phase,
+				started: job.started,
+				finished: job.finished,
+				log: stripVTControlCharacters(job.log),
 				publishedAt: active?.mtime.toISOString() ?? null,
 			};
 		},

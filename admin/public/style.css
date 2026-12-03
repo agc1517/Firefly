@@ -1089,6 +1089,11 @@ h3 {
 	min-height: 1.35rem;
 	font-size: 0.88rem;
 }
+.draft-recovery {
+	display: grid;
+	gap: 10px;
+	border-bottom: 1px solid var(--line);
+}
 @media (max-width: 900px) {
 	.shell {
 		grid-template-columns: 173px minmax(0, 1fr);
@@ -1201,6 +1206,44 @@ h3 {
 	.login-art {
 		min-height: 220px;
 		padding: 20px;
+	}
+	.document-split:not(.has-document) .document-editor,
+	.document-split.has-document .document-list,
+	.document-split.has-document
+		.document-editor
+		> .card-head
+		.actions
+		> :not(.document-back),
+	.shell:has(.document-split.has-document) :is(.hero, .topbar, .navigation) {
+		display: none;
+	}
+	.shell:has(.document-split.has-document) {
+		padding-bottom: 0;
+	}
+	.document-split.has-document {
+		margin-top: 12px;
+	}
+	.document-editor .card-head,
+	.document-editor .card-foot {
+		padding-block: 12px;
+	}
+	.document-editor .card-foot {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		background: var(--surface);
+	}
+	.document-editor .card-foot .help:empty {
+		display: none;
+	}
+	.document-split .button {
+		min-height: 44px;
+	}
+	.document-editor .md-modes [data-mode="split"] {
+		display: none;
+	}
+	.document-editor .md-source {
+		font-size: 1rem;
 	}
 }
 @media (max-width: 350px) {
