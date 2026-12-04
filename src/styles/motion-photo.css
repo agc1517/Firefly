@@ -1,0 +1,9 @@
+video.motion-photo {
+	display: block;
+	width: 100%;
+	max-width: 36rem;
+	max-height: 65vh;
+	object-fit: contain;
+	border-radius: 0.75rem;
+	background: #151515;
+}

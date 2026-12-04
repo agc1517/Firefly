@@ -1,4 +1,10 @@
-import { button, element, help } from "./ui.js";
+import {
+	button,
+	element,
+	help,
+	motionPhotoInput,
+	uploadMotionPhoto,
+} from "./ui.js";
 
 function splitDocument(source) {
 	const header = /^\uFEFF?(?:[ \t\r\n]*\n)?(---|\+\+\+)[ \t]*\r?\n/.exec(
@@ -26,6 +32,7 @@ export function markdownEditor({
 	changed,
 	readOnly = false,
 	showProperties = true,
+	motionPhotos = false,
 }) {
 	const parts = splitDocument(value);
 	const source = element("textarea", "md-source");
@@ -243,6 +250,29 @@ export function markdownEditor({
 		}
 	});
 	toolbar.append(upload, image, imageStatus);
+	if (motionPhotos) {
+		const picker = motionPhotoInput();
+		const live = button("上传实况照片", { icon: "image" });
+		live.addEventListener("click", () => picker.click());
+		picker.addEventListener("change", async () => {
+			const file = picker.files[0];
+			picker.value = "";
+			if (!file) return;
+			live.disabled = true;
+			imageStatus.textContent = "正在处理实况照片…";
+			try {
+				const { url } = await uploadMotionPhoto(request, file);
+				if (!editor.isConnected) return;
+				insert("![", "实况照片", `](${url})`, "block", false);
+				imageStatus.textContent = "已插入实况照片。";
+			} catch (error) {
+				imageStatus.textContent = error.message;
+			} finally {
+				live.disabled = false;
+			}
+		});
+		toolbar.append(live, picker);
+	}
 	source.addEventListener("input", () => {
 		changed();
 		refresh();

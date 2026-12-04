@@ -7,7 +7,9 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { marked } from "marked";
 import sanitizeHtml from "sanitize-html";
+import { motionPhotoCoverId } from "../src/utils/motion-photo.mjs";
 import { configCategories, configModules } from "./config-catalog.mjs";
+import { motionPhotoLimit } from "./motion-photo.mjs";
 import { createPublisher } from "./release.mjs";
 import {
 	audioLimit,
@@ -19,6 +21,7 @@ import {
 	getConfig,
 	getDocument,
 	getMedia,
+	getMotionPhotoCover,
 	listFiles,
 	RequestError,
 	saveAlbum,
@@ -26,6 +29,7 @@ import {
 	saveConfig,
 	saveDocument,
 	saveMedia,
+	saveMotionPhoto,
 	uploadAudio,
 	uploadLimit,
 } from "./workspace.mjs";
@@ -241,7 +245,9 @@ function markdownPreview(content) {
 			}),
 			img: (_, attributes) => {
 				const src = attributes.src ?? "";
-				if (src.startsWith("/assets/uploads/")) {
+				const motion = motionPhotoCoverId(src);
+				if (motion) attributes.src = `/api/motion-photo?id=${motion}`;
+				else if (src.startsWith("/assets/uploads/")) {
 					try {
 						attributes.src = `/api/media?${new URLSearchParams({ name: decodeURIComponent(src.slice(16)) })}`;
 					} catch {
@@ -331,6 +337,21 @@ async function serve(request, response) {
 		return json(response, { html: markdownPreview(content) });
 	}
 	const album = target.searchParams.get("album");
+	if (pathname === "/api/motion-photo" && method === "POST") {
+		const data = await body(request, motionPhotoLimit, true);
+		return json(
+			response,
+			await write(() => saveMotionPhoto(workspace, data, album)),
+			201,
+		);
+	}
+	if (pathname === "/api/motion-photo" && method === "GET") {
+		return binary(
+			response,
+			await getMotionPhotoCover(workspace, target.searchParams.get("id")),
+			"image/jpeg",
+		);
+	}
 	if (pathname === "/api/albums" && method === "GET") {
 		return json(response, await getAlbums(workspace));
 	}

@@ -786,6 +786,40 @@ function recordEditor(field) {
 			if (kind === "toggle") {
 				caption.append(input);
 				slot.append(caption);
+			} else if (!friends && key === "cover") {
+				const upload = button("上传封面图", { icon: "image" });
+				upload.disabled = field.readOnly;
+				upload.addEventListener("click", () => {
+					chooseFile(".avif,.gif,.jpeg,.jpg,.png,.webp", (file) =>
+						withFeedback(async () => {
+							const extension = /\.(avif|gif|jpe?g|png|webp)$/i.exec(
+								file.name,
+							)?.[0];
+							if (!extension) throw new Error("请选择支持的封面图片。");
+							if (file.size > 12 * 1024 * 1024)
+								throw new Error("封面图超过 12 MB。");
+							const name = `music-cover-${crypto.randomUUID()}${extension.toLowerCase()}`;
+							input.readOnly = true;
+							try {
+								const { url } = await request(fileApi("media", name, "media"), {
+									method: "PUT",
+									body: file,
+									headers: { "Content-Type": "application/octet-stream" },
+								});
+								if (!input.isConnected) return;
+								input.value = url;
+								changed();
+								announce("封面已上传，请保存配置。");
+							} finally {
+								input.readOnly = false;
+							}
+						}, upload),
+					);
+				});
+				slot.append(
+					caption,
+					element("div", "track-cover-input", input, upload),
+				);
 			} else slot.append(caption, input);
 			input.addEventListener("input", changed);
 			inputs.set(key, { input, kind });
@@ -979,7 +1013,7 @@ function renderConfig(options) {
 	let description = spec.description;
 	if (group === "localmusic") {
 		description =
-			"上传即加入本地歌单。支持 MP3、WAV、OGG、M4A 和 FLAC，单个文件上限 40 MB。";
+			"上传时读取曲名、艺术家、封面和歌词。支持 MP3、WAV、OGG、M4A 和 FLAC，单个文件上限 40 MB。";
 		action = button("上传音频", { icon: "plus", style: "primary" });
 		action.disabled = options.fields[0]?.readOnly;
 		action.addEventListener("click", () => {
@@ -1533,6 +1567,7 @@ function renderDocuments(restored) {
 			request,
 			changed,
 			showProperties: !project,
+			motionPhotos: kind === "posts" || kind === "dynamic",
 		});
 		const fields = element(
 			"div",

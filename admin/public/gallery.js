@@ -1,4 +1,12 @@
-import { button, cardHeader, element, help, icon } from "./ui.js";
+import {
+	button,
+	cardHeader,
+	element,
+	help,
+	icon,
+	motionPhotoInput,
+	uploadMotionPhoto,
+} from "./ui.js";
 
 const accepted = ".avif,.gif,.jpeg,.jpg,.png,.webp";
 const fields = [
@@ -14,6 +22,11 @@ const endpoint = (route, album, name) =>
 	`/api/${route}?${new URLSearchParams({ album, ...(name && { name }) })}`;
 
 function photoSource(album, photo, thumbnail) {
+	if (photo.motion) return `/api/motion-photo?id=${photo.motion}`;
+	const motion = /^\/assets\/motion-photos\/([0-9a-f-]{36})\/cover\.jpg$/.exec(
+		photo.url,
+	)?.[1];
+	if (motion) return `/api/motion-photo?id=${motion}`;
 	if (photo.name)
 		return (
 			endpoint("album-photo", album, photo.name) + (thumbnail ? "&thumb=1" : "")
@@ -51,7 +64,7 @@ function image(album, photo, className) {
 	const src = photoSource(album, photo, thumbnail);
 	const status = element("span", "", src ? "加载中…" : "暂时无法预览");
 	const fallback = element("p", "photo-fallback", icon("image"), status);
-	const id = photo.name || photo.url;
+	const id = photo.motion ? "实况照片" : photo.name || photo.url;
 	const img = element("img");
 	img.alt = id;
 	img.loading = thumbnail ? "lazy" : "eager";
@@ -317,6 +330,8 @@ export function galleryManager(
 	function renderAlbum() {
 		const { id } = album;
 		const upload = button("批量上传照片", { icon: "plus", style: "primary" });
+		const live = button("上传实况照片", { icon: "image" });
+		const motionPicker = motionPhotoInput();
 		const picker = element("input");
 		picker.type = "file";
 		picker.multiple = true;
@@ -336,7 +351,7 @@ export function galleryManager(
 		function enlarge(index) {
 			photoIndex = index;
 			const photo = photos[index];
-			photoTitle.textContent = `${index + 1} / ${photos.length} · ${photo.name || photo.url}`;
+			photoTitle.textContent = `${index + 1} / ${photos.length} · ${photo.motion ? "实况照片" : photo.name || photo.url}`;
 			photoView.replaceChildren(image(id, photo, "photo-full"));
 			previous.disabled = index === 0;
 			next.disabled = index === photos.length - 1;
@@ -381,7 +396,7 @@ export function galleryManager(
 				: photos.find((photo) => /^cover\./i.test(photo.name ?? "")) ||
 					photos[0];
 			const cards = photos.map((photo, index) => {
-				const label = photo.name || photo.url;
+				const label = photo.motion ? "实况照片" : photo.name || photo.url;
 				const preview = button("", { icon: "image" });
 				preview.className = "photo-thumb";
 				preview.setAttribute("aria-label", `预览 ${label}`);
@@ -403,15 +418,17 @@ export function galleryManager(
 						notify("封面已更新。");
 					});
 				});
-				const remove = button(photo.remote ? "移除链接" : "删除照片", {
+				const remove = button(photo.remote ? "移除" : "删除照片", {
 					style: "danger",
 				});
 				remove.addEventListener("click", () => {
 					if (
 						!window.confirm(
-							photo.remote
-								? "移除这个图片链接？"
-								: `永久删除照片「${label}」？`,
+							photo.motion
+								? "从这个相册移除实况照片？"
+								: photo.remote
+									? "移除这个图片链接？"
+									: `永久删除照片「${label}」？`,
 						)
 					)
 						return;
@@ -456,6 +473,22 @@ export function galleryManager(
 		}
 
 		upload.addEventListener("click", () => picker.click());
+		live.addEventListener("click", () => motionPicker.click());
+		motionPicker.addEventListener("change", () => {
+			const file = motionPicker.files[0];
+			motionPicker.value = "";
+			if (!file) return;
+			void run(live, async () => {
+				status.textContent = "正在处理实况照片…";
+				try {
+					await uploadMotionPhoto(request, file, id);
+					await refreshPhotos();
+					notify("实况照片已添加到相册。");
+				} finally {
+					status.textContent = "";
+				}
+			});
+		});
 		picker.addEventListener("change", () => {
 			const files = [...picker.files];
 			picker.value = "";
@@ -516,12 +549,13 @@ export function galleryManager(
 			cardHeader(
 				album.name || id,
 				"上传 JPG、PNG、WebP、AVIF 或 GIF，每张最多 12 MB。",
-				upload,
+				element("div", "actions", upload, live),
 			),
 			element(
 				"div",
 				"card-body gallery-tools",
 				picker,
+				motionPicker,
 				remote,
 				element("div", "gallery-status", count, status, resetCover),
 			),

@@ -156,7 +156,9 @@ import { i18n } from "@/i18n/translation";
 
     // 管理器事件
     window.addEventListener('fm:lyrics', function (e) {
-        lyrics = (e.detail && e.detail.lyrics) || [];
+        lyrics = ((e.detail && e.detail.lyrics) || []).filter(function (line) {
+            return Number.isFinite(line.time);
+        });
         renderLyrics();
         syncVisibility();
     });
@@ -189,7 +191,7 @@ import { i18n } from "@/i18n/translation";
     (function initialSync() {
         var s = mgr.getState();
         if (!s.initialized) return;
-        lyrics = s.lyrics || [];
+        lyrics = (s.lyrics || []).filter(function (line) { return Number.isFinite(line.time); });
         renderLyrics();
         armed = !!s.isPlaying;
         wasPlaying = !!s.isPlaying;

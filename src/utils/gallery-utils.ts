@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { GalleryAlbum } from "@/types/config";
+import { motionPhotoCoverId } from "@/utils/motion-photo.mjs";
 import { url } from "@/utils/url-utils";
 
 function withBase(assetPath: string): string {
@@ -56,6 +57,8 @@ export function scanAlbumPhotos(albumId: string): string[] {
  */
 export function getAlbumCover(album: GalleryAlbum, photos: string[]): string {
 	if (album.cover) return withBase(album.cover);
-	const coverFile = photos.find((p) => /\/cover\./i.test(p));
+	const coverFile = photos.find(
+		(p) => /\/cover\./i.test(p) && !motionPhotoCoverId(p),
+	);
 	return coverFile || photos[0] || "";
 }

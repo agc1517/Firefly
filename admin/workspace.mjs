@@ -15,6 +15,7 @@ import path from "node:path";
 import matter from "gray-matter";
 import sharp from "sharp";
 import ts from "typescript";
+import { motionPhotoCoverId } from "../src/utils/motion-photo.mjs";
 import {
 	advancedGroups,
 	configRecordLabels,
@@ -22,6 +23,12 @@ import {
 	describeConfig,
 	privateField,
 } from "./config-catalog.mjs";
+import {
+	MotionPhotoError,
+	motionPhotoId,
+	writeMotionPhoto,
+} from "./motion-photo.mjs";
+import { readMusicTags } from "./music-tags.mjs";
 
 // Use the same frontmatter parser as Astro's content loader.
 const requireFromAstro = createRequire(
@@ -222,6 +229,7 @@ const groups = {
 const segmentPattern = /^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_. -]{0,119}$/u;
 const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const fileLimit = 2 * 1024 * 1024;
+const textValueLimit = 16_000;
 export const uploadLimit = 12 * 1024 * 1024;
 export const audioLimit = 40 * 1024 * 1024;
 
@@ -1018,7 +1026,7 @@ function validData(value, depth = 0) {
 	if (depth > 10) return false;
 	if (value === null || typeof value === "boolean" || Number.isFinite(value))
 		return true;
-	if (typeof value === "string") return value.length <= 16_000;
+	if (typeof value === "string") return value.length <= textValueLimit;
 	if (Array.isArray(value))
 		return (
 			value.length <= 500 && value.every((entry) => validData(entry, depth + 1))
@@ -1456,10 +1464,16 @@ export async function getAlbumPhotos(root, id) {
 			text
 				.split(/\r?\n/)
 				.map((line) => line.trim())
-				.filter(validHttp),
+				.filter((line) => validHttp(line) || motionPhotoCoverId(line)),
 		),
 	];
-	return [...images, ...urls.map((url) => ({ url, remote: true }))];
+	return [
+		...images,
+		...urls.map((url) => {
+			const motion = motionPhotoCoverId(url);
+			return { url, remote: true, ...(motion && { motion }) };
+		}),
+	];
 }
 
 export async function getAlbumPhoto(root, id, name, thumbnail = false) {
@@ -1483,6 +1497,59 @@ export async function saveAlbumPhoto(root, id, name, data) {
 	await saveMedia(root, photoName(id, name), data, false, "album-photo");
 }
 
+export async function saveMotionPhoto(root, data, album) {
+	let links;
+	if (album !== null) {
+		albumEntry(await readAlbums(root), album);
+		const base = await directory(root, ["public", "gallery", album], true);
+		links = await albumUrls(base);
+	}
+	const base = await directory(
+		root,
+		["public", "assets", "motion-photos"],
+		true,
+	);
+	let saved;
+	try {
+		saved = await writeMotionPhoto(base, data);
+		if (links) {
+			const { text, file, entry } = links;
+			const eol = text.includes("\r\n") ? "\r\n" : "\n";
+			const next =
+				text + (text && !text.endsWith("\n") ? eol : "") + saved.url + eol;
+			if (Buffer.byteLength(next) > fileLimit)
+				throw new RequestError(413, "图片链接文件超过 2 MB。");
+			await saveAtomic(file, next, !entry, entry?.mode ?? 0o644);
+		}
+		return saved;
+	} catch (error) {
+		if (saved)
+			await rm(path.join(base, saved.id), {
+				recursive: true,
+				force: true,
+			}).catch(console.error);
+		if (error instanceof MotionPhotoError)
+			throw new RequestError(error.status, error.message);
+		throw error;
+	}
+}
+
+export async function getMotionPhotoCover(root, id) {
+	if (!motionPhotoId.test(id ?? ""))
+		throw new RequestError(404, "找不到实况照片。");
+	const base = await directory(
+		root,
+		["public", "assets", "motion-photos", id],
+		false,
+	);
+	if (!base) throw new RequestError(404, "找不到实况照片。");
+	const file = path.join(base, "cover.jpg");
+	const entry = await info(file);
+	if (!entry?.isFile() || entry.isSymbolicLink())
+		throw new RequestError(404, "找不到实况照片。");
+	return readFile(file);
+}
+
 export async function changeAlbumPhotos(
 	root,
 	id,
@@ -1496,7 +1563,11 @@ export async function changeAlbumPhotos(
 		await deleteFile(root, "album-photo", photoName(id, name));
 		return;
 	}
-	if (!validHttp(url) || url.length > 2000 || /\s/.test(url))
+	if (
+		(!validHttp(url) && !(remove && motionPhotoCoverId(url))) ||
+		url.length > 2000 ||
+		/\s/.test(url)
+	)
 		throw new RequestError(400, "请填写有效的 HTTP 或 HTTPS 图片地址。");
 	if (remove && data.cover === url)
 		throw new RequestError(409, "请先取消这张图片的封面指定，再移除链接。");
@@ -1551,18 +1622,47 @@ export async function uploadAudio(root, name, content) {
 	const playlist = config.fields[0];
 	if (!Array.isArray(playlist.value) || playlist.readOnly)
 		throw new RequestError(409, "本地歌单由代码生成，无法在后台追加音频。");
-	const title = path.posix.basename(stem);
 	const url = `/assets/music/${actualName.split("/").map(encodeURIComponent).join("/")}`;
 	if (entry && playlist.value.some((song) => song.url === url)) return config;
-	const songs = [...playlist.value, { name: title, artist: "", url }];
-	if (!entry) await saveAtomic(file, content, true, 0o644);
+	const tags = await readMusicTags(content, actualName);
+	const song = {
+		name: tags.title || path.posix.basename(stem),
+		artist: tags.artist,
+		url,
+		cover: "",
+		lrc: tags.lyrics,
+	};
+	const created = [];
 	try {
+		if (!entry) {
+			await saveAtomic(file, content, true, 0o644);
+			created.push(file);
+		}
+		if (tags.cover) {
+			const name = `music-cover-${randomUUID()}.webp`;
+			const cover = await managedFile(root, "media", name, true);
+			await saveAtomic(cover.file, tags.cover, true, 0o644);
+			created.push(cover.file);
+			song.cover = mediaUrl(name);
+		}
+		if (tags.lyrics.length > textValueLimit) {
+			const base = await directory(
+				root,
+				["public", "assets", "music", "lrc"],
+				true,
+			);
+			const name = `${randomUUID()}.lrc`;
+			const lyrics = path.join(base, name);
+			await saveAtomic(lyrics, tags.lyrics, true, 0o644);
+			created.push(lyrics);
+			song.lrc = `/assets/music/lrc/${name}`;
+		}
 		return await saveConfig(root, "localmusic", {
 			revision: config.revision,
-			values: { "local.playlist": songs },
+			values: { "local.playlist": [...playlist.value, song] },
 		});
 	} catch (error) {
-		if (!entry) await unlink(file);
+		await Promise.allSettled(created.map((asset) => unlink(asset)));
 		throw error;
 	}
 }

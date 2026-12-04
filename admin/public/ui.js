@@ -30,6 +30,25 @@ export function help(text) {
 	return element("p", "help", text);
 }
 
+export function motionPhotoInput() {
+	const input = element("input");
+	input.type = "file";
+	input.accept = ".jpg,.jpeg,.heic,.heif,.avif,application/octet-stream";
+	input.hidden = true;
+	return input;
+}
+
+export function uploadMotionPhoto(request, file, album) {
+	if (file.size > 32 * 1024 * 1024)
+		throw new Error("实况照片原片最多支持 32 MB。");
+	const query = album ? `?${new URLSearchParams({ album })}` : "";
+	return request(`/api/motion-photo${query}`, {
+		method: "POST",
+		body: file,
+		headers: { "Content-Type": "application/octet-stream" },
+	});
+}
+
 export function cardHeader(title, caption, actions) {
 	const copy = element("div", "", element("h2", "", title));
 	if (caption) copy.append(element("p", "", caption));
