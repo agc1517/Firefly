@@ -1,8 +1,10 @@
 <script lang="ts">
 import { onMount, tick } from "svelte";
 import ClientPagination from "@/components/common/ClientPagination.svelte";
+import "@/styles/motion-photo.css";
 import { formatTimezoneOffset } from "@/utils/date-utils";
 import { fetchMemos } from "@/utils/memos-adapter";
+import { motionPhotoVideo } from "@/utils/motion-photo.mjs";
 import { registerDynamicGallery } from "./dynamic-gallery";
 import { registerDynamicInlineComments } from "./dynamic-inline-comments";
 
@@ -203,6 +205,19 @@ function createItem(entry: DynamicData) {
 		content.id = `${anchorId}-content`;
 		content.innerHTML = entry.html;
 		for (const image of entry.images) {
+			const clip = motionPhotoVideo(image.src);
+			if (clip) {
+				const video = document.createElement("video");
+				video.className = "motion-photo";
+				video.poster = image.src;
+				video.src = clip;
+				video.controls = true;
+				video.playsInline = true;
+				video.preload = "none";
+				video.setAttribute("aria-label", image.alt || "实况照片");
+				content.append(video);
+				continue;
+			}
 			const element = document.createElement("img");
 			element.src = image.src;
 			element.alt = image.alt;

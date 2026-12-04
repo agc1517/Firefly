@@ -11,6 +11,12 @@ const localPlaylist =
 	config.mode === "local" && config.local?.playlist
 		? config.local.playlist.map((song) => {
 				const isFullUrl = (path: string) => /^https?:\/\//.test(path);
+				const lrc = song.lrc?.trim() || undefined;
+				const lrcIsUrl = Boolean(
+					lrc &&
+					!/[\r\n]/.test(lrc) &&
+					(/^(?:https?:\/\/|\/)/i.test(lrc) || /\.(lrc|txt)(?:[?#].*)?$/i.test(lrc)),
+				);
 				return {
 					name: song.name,
 					artist: song.artist,
@@ -20,11 +26,8 @@ const localPlaylist =
 							? song.cover
 							: url(song.cover)
 						: undefined,
-					lrc: song.lrc
-						? isFullUrl(song.lrc)
-							? song.lrc
-							: url(song.lrc)
-						: undefined,
+					lrc: lrc && lrcIsUrl && !/^(https?:)?\/\//i.test(lrc) ? url(lrc) : lrc,
+					lrcIsUrl,
 				};
 			})
 		: [];
@@ -55,7 +58,7 @@ const managerConfigStr = JSON.stringify({
 		progress: i18n(I18nKey.musicProgress),
 		noCover: i18n(I18nKey.musicNoCover),
 	},
-});
+}).replaceAll("<", "\\u003c");
 ---
 
 <script is:inline data-swup-ignore-script define:vars={{ managerConfigStr }}>
@@ -77,7 +80,7 @@ const managerConfigStr = JSON.stringify({
         if (!lrc) return [];
         var lines = lrc.split('\n');
         var result = [];
-        var timeReg = /\[(\d{2}):(\d{2})\.(\d{2,3})\]/g;
+        var timeReg = /\[(\d+):(\d{2})(?:\.(\d{1,3}))?\]/g;
         lines.forEach(function (line) {
             var matches = Array.from(line.matchAll(timeReg));
             if (matches.length > 0) {
@@ -86,14 +89,17 @@ const managerConfigStr = JSON.stringify({
                     matches.forEach(function (match) {
                         var m = parseInt(match[1]);
                         var s = parseInt(match[2]);
-                        var ms = parseInt(match[3]);
-                        var time = m * 60 + s + ms / (match[3].length === 3 ? 1000 : 100);
+                        var fraction = match[3] ? Number('0.' + match[3]) : 0;
+                        var time = m * 60 + s + fraction;
                         result.push({ time: time, text: text });
                     });
                 }
             }
         });
-        return result.sort(function (a, b) { return a.time - b.time; });
+        if (result.length) return result.sort(function (a, b) { return a.time - b.time; });
+        return lines.map(function (line) { return line.trim(); })
+            .filter(function (line) { return line && !/^\[[a-z]+:[^\]]*\]$/i.test(line); })
+            .map(function (line) { return { time: null, text: line }; });
     }
 
     // ── Audio element (persistent, attached to body) ────────
@@ -320,14 +326,17 @@ const managerConfigStr = JSON.stringify({
             return;
         }
 
-        var isLrcUrl = /^(https?:)?\/\//.test(track.lrc)
+        var isLrcUrl = track.lrcIsUrl ?? (/^(https?:)?\/\//.test(track.lrc)
             || track.lrc.startsWith('/')
-            || /\.(lrc|txt)(\?|#|$)/i.test(track.lrc);
+            || /\.(lrc|txt)(\?|#|$)/i.test(track.lrc));
 
         if (isLrcUrl) {
             emit('fm:lyrics', { lyrics: [], status: 'loading' });
             fetch(track.lrc)
-                .then(function (r) { return r.text(); })
+                .then(function (r) {
+                    if (!r.ok) throw new Error('Could not load lyrics');
+                    return r.text();
+                })
                 .then(function (text) {
                     if (ver !== loadVersion) return; // 已切歌，丢弃过期响应
                     state.lyrics = parseLRC(text);
@@ -537,7 +546,7 @@ const managerConfigStr = JSON.stringify({
         updateMediaSessionPositionState(false);
 
         // Lyrics sync
-        if (state.lyrics.length > 0) {
+        if (state.lyrics.length > 0 && state.lyrics[0].time !== null) {
             var idx = -1;
             for (var i = 0; i < state.lyrics.length; i++) {
                 if (ct >= state.lyrics[i].time) idx = i;

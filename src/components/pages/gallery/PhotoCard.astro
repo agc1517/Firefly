@@ -1,5 +1,7 @@
 ---
+import "@/styles/motion-photo.css";
 import { getLqipProps } from "@/utils/lqip-utils";
+import { motionPhotoVideo } from "@/utils/motion-photo.mjs";
 
 interface Props {
 	src: string;
@@ -8,12 +10,24 @@ interface Props {
 }
 
 const { src, albumId, alt = "" } = Astro.props;
+const clip = motionPhotoVideo(src);
 
 // LQIP 渐变占位
 const lqipProps = getLqipProps(src, undefined, true);
 ---
 
 <div class="gallery-photo-card break-inside-avoid mb-3">
+  {clip ? (
+    <video
+      class="motion-photo"
+      src={clip}
+      poster={src}
+      controls
+      playsinline
+      preload="none"
+      aria-label={alt || "实况照片"}
+    ></video>
+  ) : (
   <div
     data-fancybox={`gallery-${albumId}`}
     data-src={src}
@@ -29,4 +43,5 @@ const lqipProps = getLqipProps(src, undefined, true);
       class="w-full h-auto object-cover opacity-0 transition-all duration-500 ease-out group-hover:scale-105"
     />
   </div>
+  )}
 </div>

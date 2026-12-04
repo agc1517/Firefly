@@ -456,7 +456,7 @@ const viewConfigStr = JSON.stringify({
             }
             lyrics.forEach(function (line, index) {
                 var lineEl = document.createElement('div');
-                lineEl.className = 'lrc-line transition-all duration-300 text-sm text-neutral-400 py-1 cursor-pointer hover:text-(--primary) flex flex-col items-center justify-center leading-snug';
+                lineEl.className = 'lrc-line transition-all duration-300 text-sm text-neutral-400 py-1 flex flex-col items-center justify-center leading-snug';
 
                 // 智能识别括号内的中文翻译（如 "人はみんな幸福を願い (人们都祈求幸福)"），拆为上下双行
                 var match = line.text.match(/^(.*?)\s*[(（](.+?)[)）]\s*$/);
@@ -478,9 +478,12 @@ const viewConfigStr = JSON.stringify({
                 lineEl.dataset.index = index;
                 lineEl.setAttribute('role', 'option');
                 lineEl.setAttribute('aria-label', line.text);
-                lineEl.onclick = function () {
-                    mgr.seekToTime(line.time);
-                };
+                if (Number.isFinite(line.time)) {
+                    lineEl.classList.add('cursor-pointer', 'hover:text-(--primary)');
+                    lineEl.onclick = function () {
+                        mgr.seekToTime(line.time);
+                    };
+                }
                 ui.lrcContainer.appendChild(lineEl);
             });
         }

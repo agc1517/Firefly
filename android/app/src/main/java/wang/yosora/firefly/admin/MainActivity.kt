@@ -285,6 +285,8 @@ class MainActivity : ComponentActivity() {
     private fun chooseFile(parameters: WebChromeClient.FileChooserParams) {
         val formats = parameters.acceptTypes.flatMap { it.split(",") }
             .map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+        val motionOriginal = "application/octet-stream" in formats &&
+            formats.any { it == ".heic" || it == "image/heic" }
         val images = formats.isNotEmpty() && formats.all {
             it.startsWith("image/") || it in imageExtensions
         }
@@ -304,6 +306,9 @@ class MainActivity : ComponentActivity() {
         val document = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = if (images) "image/*" else "*/*"
+            if (motionOriginal) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "image/jpeg", "image/heic", "image/heif", "image/avif", "application/octet-stream"
+            ))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
         }
         try {

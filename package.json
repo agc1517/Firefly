@@ -71,6 +71,7 @@
     "l2d-widget": "^0.1.1",
     "marked": "^18.2.1",
     "mdast-util-to-string": "^4.0.0",
+    "music-metadata": "12.3.5",
     "pagefind": "^1.6.0",
     "pako": "^3.0.3",
     "qrcode": "^1.5.4",
