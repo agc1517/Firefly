@@ -7,6 +7,8 @@ import { button, cardHeader, element, help, icon } from "./ui.js";
 
 const byId = (id) => document.getElementById(id);
 const view = byId("view");
+const themeButtons = document.querySelectorAll("#theme, #login-theme");
+const themeStorageKey = "firefly-admin-theme";
 const android = /\bFireflyAdminAndroid\//.test(navigator.userAgent);
 const androidPublishPage = "firefly-admin-android-publish";
 const pages = {
@@ -96,12 +98,13 @@ function setTheme(value) {
 		value ||
 		(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 	document.documentElement.dataset.theme = mode;
-	const theme = byId("theme");
-	theme.setAttribute(
-		"aria-label",
-		mode === "dark" ? "切换浅色配色" : "切换深色配色",
-	);
-	theme.lastElementChild.replaceWith(icon(mode === "dark" ? "sun" : "moon"));
+	for (const button of themeButtons) {
+		button.setAttribute(
+			"aria-label",
+			mode === "dark" ? "切换浅色配色" : "切换深色配色",
+		);
+		button.lastElementChild.replaceWith(icon(mode === "dark" ? "sun" : "moon"));
+	}
 }
 function showSession(active) {
 	state.loaded = active;
@@ -161,6 +164,8 @@ function updateSite(data) {
 	const name = values.title || "Firefly";
 	byId("brand-name").textContent = name;
 	byId("hero-site").textContent = name;
+	byId("login-brand-name").textContent = name;
+	byId("topbar-site").textContent = `${name} 工作台`;
 	document.title = `${name} · 管理后台`;
 	const rgb = values["themeColor.rgb"];
 	if (
@@ -231,6 +236,7 @@ async function navigate(page, group = initialGroup, focus = false) {
 	}
 	byId("page-title").textContent = pages[page][0];
 	byId("page-description").textContent = pages[page][1];
+	byId("topbar-current").textContent = pages[page][0];
 	const loading = element("div", "card card-body empty", "正在加载…");
 	if (page === "config" && settingsCatalog) renderSettings(loading);
 	else view.replaceChildren(loading);
@@ -1980,12 +1986,25 @@ for (const nav of document.querySelectorAll("[data-route]")) {
 			void navigate(nav.dataset.route, initialGroup, true);
 	});
 }
-byId("theme").addEventListener("click", () => {
-	const next =
-		document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-	localStorage.setItem("firefly-admin-theme", next);
-	setTheme(next);
-});
+function toggleTheme() {
+	const current =
+		localStorage.getItem(themeStorageKey) ??
+		document.documentElement.dataset.theme;
+	const next = current === "dark" ? "light" : "dark";
+	localStorage.setItem(themeStorageKey, next);
+	if (
+		document.startViewTransition &&
+		!matchMedia("(prefers-reduced-motion: reduce)").matches
+	) {
+		document.startViewTransition(() =>
+			setTheme(localStorage.getItem(themeStorageKey)),
+		);
+	} else {
+		setTheme(next);
+	}
+}
+for (const button of themeButtons)
+	button.addEventListener("click", toggleTheme);
 window.addEventListener("beforeunload", (event) => {
 	if (state.dirty) {
 		checkpointDraft();
@@ -2018,7 +2037,7 @@ if (android) {
 		return true;
 	};
 }
-setTheme(localStorage.getItem("firefly-admin-theme"));
+setTheme(localStorage.getItem(themeStorageKey));
 request("/api/session").then(
 	({ active }) => {
 		if (active) enter();

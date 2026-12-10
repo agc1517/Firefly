@@ -26,21 +26,32 @@
 		<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 		<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M15 5H7a2 2 0 0 0-2 2v8"/></symbol>
 		<symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5zM8 4v6h8V4m-8 16v-6h8v6"/></symbol>
+		<path id="banner-wave-first" d="M-160 44c30 0 58-18 88-18s58 18 88 18 58-18 88-18 58 18 88 18v44h-352z"/>
+		<path id="banner-wave-second" d="M-125 47c30 0 58-18 88-18s58 18 88 18 58-18 88-18 58 18 88 18v44h-352z"/>
 	</svg>
 
 	<main id="login" class="login-layout" hidden>
 		<section class="login-card">
 			<div class="login-art">
 				<div class="login-art-copy">
-					<div class="brand"><img src="/favicon.png" alt="" width="34" height="34"><span>Firefly</span></div>
+					<div class="brand"><img src="/favicon.png" alt="" width="34" height="34"><span id="login-brand-name">Firefly</span></div>
+					<p class="login-tagline">内容创作、主题配置与静态发布一站式工作台</p>
 				</div>
+				<svg class="banner-waves" viewBox="0 24 150 28" preserveAspectRatio="none" aria-hidden="true">
+					<use class="banner-wave-first" href="#banner-wave-first"/>
+					<use class="banner-wave-second" href="#banner-wave-second"/>
+				</svg>
 			</div>
 			<div class="login-form">
-				<h1>登录管理后台</h1>
+				<div class="login-head">
+					<h1>登录管理后台</h1>
+					<button type="button" class="icon-button" id="login-theme" aria-label="切换配色"><svg class="icon" aria-hidden="true" role="presentation"><use href="#i-moon"></use></svg></button>
+				</div>
+				<p class="login-subtitle">输入管理密码以访问站点配置与内容编辑器。</p>
 				<form id="login-form">
 					<label for="login-password">管理密码</label>
-					<input type="password" id="login-password" name="password" required autocomplete="current-password">
-					<button class="button primary" type="submit">登录 <svg class="icon" aria-hidden="true" role="presentation"><use href="#i-arrow"></use></svg></button>
+					<input type="password" id="login-password" name="password" placeholder="请输入管理密码" required autocomplete="current-password">
+					<button class="button primary" type="submit">进入工作台 <svg class="icon" aria-hidden="true" role="presentation"><use href="#i-arrow"></use></svg></button>
 					<p id="login-error" class="form-error" role="alert"></p>
 				</form>
 			</div>
@@ -70,6 +81,11 @@
 		</aside>
 		<main class="main" id="main" tabindex="-1">
 			<header class="topbar">
+				<div class="topbar-context" aria-hidden="true">
+					<span class="topbar-badge" id="topbar-site">Firefly 工作台</span>
+					<span class="topbar-sep">/</span>
+					<span id="topbar-current">设置</span>
+				</div>
 				<div class="top-actions">
 					<button type="button" class="icon-button" id="theme" aria-label="切换配色"><svg class="icon" aria-hidden="true" role="presentation"><use href="#i-moon"></use></svg></button>
 					<button type="button" class="button primary top-publish" id="go-publish"><svg class="icon" aria-hidden="true" role="presentation"><use href="#i-publish"></use></svg> 发布站点</button>
@@ -81,6 +97,10 @@
 					<h1 id="page-title">设置</h1>
 					<p id="page-description">管理站点、组件、页面和媒体设置。</p>
 				</div>
+				<svg class="banner-waves" viewBox="0 24 150 28" preserveAspectRatio="none" aria-hidden="true">
+					<use class="banner-wave-first" href="#banner-wave-first"/>
+					<use class="banner-wave-second" href="#banner-wave-second"/>
+				</svg>
 			</section>
 			<div id="main-feedback" class="feedback" role="alert" hidden></div>
 			<div id="view" class="view"></div>
