@@ -1,6 +1,8 @@
 import { readDraft, removeDraft, storeDraft } from "./drafts.js";
 import { galleryManager } from "./gallery.js";
 import { markdownEditor } from "./markdown-editor.js";
+import { postPropertiesEditor } from "./post-properties.js";
+import { postTaxonomyManager } from "./post-taxonomy.js";
 import { button, cardHeader, element, help, icon } from "./ui.js";
 
 const byId = (id) => document.getElementById(id);
@@ -264,6 +266,14 @@ async function navigate(page, group = initialGroup, focus = false) {
 		} else if (page === "config") {
 			settingsCatalog ??= await request("/api/config-modules");
 			if (generation !== state.generation) return;
+			if (group === "post-taxonomy") {
+				const data = await request("/api/post-taxonomy");
+				if (generation === state.generation)
+					renderSettings(
+						postTaxonomyManager(data, { request, notify: announce }),
+					);
+				return;
+			}
 			if (Object.hasOwn(fixedPages, group)) {
 				const config = fixedPages[group];
 				const document = await request(fileApi(group, config.file));
@@ -1560,20 +1570,29 @@ function renderDocuments(restored) {
 		nameLabel.htmlFor = name.id;
 		const projectData = restored ? restored.project : current.project;
 		const project = projectData && projectForm(projectData, current.create);
+		const usePostProperties = kind === "posts" && !current.readOnly;
 		const source = markdownEditor({
 			id: "document-source",
 			value: restored?.content ?? current.content,
 			readOnly: Boolean(current.readOnly),
 			request,
 			changed,
-			showProperties: !project,
+			showProperties: !project && !usePostProperties,
 			motionPhotos: kind === "posts" || kind === "dynamic",
 		});
+		const properties =
+			usePostProperties &&
+			postPropertiesEditor(source, {
+				request,
+				changed,
+				restored: restored?.postProperties,
+			});
 		const fields = element(
 			"div",
 			"card-body editor-fields",
 			element("div", "field", nameLabel, name),
 			...(project ? [project.node] : []),
+			...(properties ? [properties.node] : []),
 			source.editor,
 		);
 		name.addEventListener("input", () => {
@@ -1581,14 +1600,13 @@ function renderDocuments(restored) {
 				project?.suggestTitle(
 					name.value.trim().replace(/\.md$/i, "").split("/").at(-1),
 				);
-			if (current.suggestTitle && source.value === current.content) {
+			if (current.suggestTitle) {
 				const suggested = name.value
 					.trim()
 					.replace(/\.md$/i, "")
 					.split("/")
 					.at(-1);
-				source.setSuggestedTitle(suggested || "未命名文章");
-				current.content = source.value;
+				properties?.suggestTitle(suggested || "未命名文章");
 			}
 			changed();
 		});
@@ -1606,6 +1624,7 @@ function renderDocuments(restored) {
 			create: Boolean(current.create),
 			revision: current.revision,
 			...(project && { project: project.read() }),
+			...(properties && { postProperties: properties.edits }),
 		});
 		if (!current.readOnly) {
 			documentCheckpoint = () => {

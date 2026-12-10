@@ -6,7 +6,7 @@ import {
 	uploadMotionPhoto,
 } from "./ui.js";
 
-function splitDocument(source) {
+export function splitDocument(source) {
 	const header = /^\uFEFF?(?:[ \t\r\n]*\n)?(---|\+\+\+)[ \t]*\r?\n/.exec(
 		source,
 	);
@@ -61,6 +61,7 @@ export function markdownEditor({
 	toolbar.setAttribute("aria-label", "Markdown 格式工具");
 	let properties;
 	let originalProperties;
+	let replacementProperties;
 	let mode;
 	let timer;
 	let revision = 0;
@@ -305,29 +306,42 @@ export function markdownEditor({
 	);
 	return {
 		editor,
-		setSuggestedTitle(title) {
-			if (properties)
-				properties.value = properties.value.replace(
-					/^title: .+$/m,
-					`title: ${JSON.stringify(title)}`,
-				);
+		get attributes() {
+			return replacementProperties ?? parts.properties ?? "";
+		},
+		setAttributes(value) {
+			replacementProperties = value;
 		},
 		get value() {
 			if (
 				source.value === originalBody &&
+				replacementProperties === undefined &&
 				properties?.value === originalProperties
 			)
 				return value;
-			const attributes = properties?.value ?? parts.properties;
+			const attributes =
+				replacementProperties ?? properties?.value ?? parts.properties;
 			if (attributes === undefined) return source.value;
-			const separator = attributes && !attributes.endsWith("\n") ? "\n" : "";
+			const eol = (parts.opening ?? value).includes("\r\n") ? "\r\n" : "\n";
+			const separator = attributes && !attributes.endsWith("\n") ? eol : "";
+			const bom = value.startsWith("\uFEFF") ? "\uFEFF" : "";
+			const body =
+				source.value === originalBody
+					? parts.body.slice(blankLine.length)
+					: source.value;
 			return (
-				parts.opening +
+				(parts.opening ?? `${bom}---${eol}`) +
 				attributes +
 				separator +
-				parts.closing +
+				(parts.closing
+					? parts.closing.endsWith("\n") || !body
+						? parts.closing
+						: parts.closing + eol
+					: `---${eol}${eol}`) +
 				blankLine +
-				source.value
+				(parts.opening
+					? body
+					: body.slice(body.startsWith(bom) ? bom.length : 0))
 			);
 		},
 	};

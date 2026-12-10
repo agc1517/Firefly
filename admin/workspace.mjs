@@ -37,9 +37,13 @@ const requireFromAstro = createRequire(
 const { parseFrontmatter } = requireFromAstro(
 	"@astrojs/internal-helpers/frontmatter",
 );
-const { parseDocument: parseYamlDocument } = createRequire(
-	requireFromAstro.resolve("@astrojs/internal-helpers/yaml"),
-)("yaml");
+const {
+	isMap,
+	isSeq,
+	parseDocument: parseYamlDocument,
+} = createRequire(requireFromAstro.resolve("@astrojs/internal-helpers/yaml"))(
+	"yaml",
+);
 
 export class RequestError extends Error {
 	constructor(status, message) {
@@ -426,6 +430,224 @@ async function verifyRevision(file, entry, revision) {
 
 const frontmatterOpening = /^(?:\uFEFF?|\s*\n)(---|\+\+\+)/;
 
+const postStrings = [
+	"title",
+	"description",
+	"image",
+	"category",
+	"series",
+	"lang",
+	"slug",
+	"author",
+	"sourceLink",
+	"licenseName",
+	"licenseUrl",
+	"password",
+	"passwordHint",
+];
+const postSwitches = ["draft", "pinned", "comment"];
+const postDates = ["published", "updated"];
+const taxonomyLabels = { series: "系列", category: "分类", tags: "标签" };
+const taxonomyKeys = Object.keys(taxonomyLabels);
+
+function taxonomyName(value) {
+	if (
+		typeof value !== "string" ||
+		!value.trim() ||
+		value.trim().length > 120 ||
+		/\p{Cc}/u.test(value)
+	)
+		throw new RequestError(400, "名称须为 1–120 个字符，且不能包含控制字符。");
+	return value.trim();
+}
+
+function postProperties(content) {
+	try {
+		const { frontmatter } = parseFrontmatter(content);
+		return frontmatter;
+	} catch {
+		throw new RequestError(400, "文章的文档属性格式有误，请检查文件头。");
+	}
+}
+
+function removeYamlProperty(yaml, key) {
+	const index =
+		yaml.contents?.items.findIndex((pair) => pair.key?.value === key) ?? -1;
+	if (index < 0) return;
+	const { key: node, value } = yaml.contents.items[index];
+	const comments = [
+		node.commentBefore,
+		value?.commentBefore,
+		value?.comment,
+	].filter(Boolean);
+	yaml.delete(key);
+	if (!comments.length) return;
+	const next = yaml.contents.items[index]?.key;
+	if (next)
+		next.commentBefore = [...comments, next.commentBefore]
+			.filter(Boolean)
+			.join("\n");
+	else yaml.comment = [...comments, yaml.comment].filter(Boolean).join("\n");
+}
+
+function setYamlTags(yaml, values) {
+	const sequence = yaml.get("tags", true);
+	if (!isSeq(sequence)) {
+		yaml.set("tags", values);
+		return;
+	}
+	// Keep the style and comments attached to tags the article still uses.
+	const previous = new Map(sequence.items.map((node) => [node?.value, node]));
+	const removedComments = sequence.items
+		.filter((node) => !values.includes(node?.value))
+		.flatMap((node) => [node?.commentBefore, node?.comment])
+		.filter(Boolean);
+	if (removedComments.length)
+		sequence.comment = [sequence.comment, ...removedComments]
+			.filter(Boolean)
+			.join("\n");
+	sequence.items = values.map(
+		(value) => previous.get(value) ?? yaml.createNode(value),
+	);
+}
+
+function editPostProperties(content, changes) {
+	if (!changes || typeof changes !== "object" || Array.isArray(changes))
+		throw new RequestError(400, "文档属性格式无效。");
+	if (!Object.keys(changes).length) return content;
+	const opening = /^\uFEFF?(?:[ \t\r\n]*\n)?(---|\+\+\+)[ \t]*\r?\n/.exec(
+		content,
+	);
+	const remainder = opening ? content.slice(opening[0].length) : "";
+	const closing = /^---[ \t]*(?:\r?\n|$)/m.exec(remainder);
+	if (opening && (opening[1] !== "---" || !closing))
+		throw new RequestError(400, "请在原文中编辑此文章的文件头。");
+	const yaml = parseYamlDocument(
+		closing ? remainder.slice(0, closing.index) : "",
+		{
+			customTags: ["timestamp"],
+			merge: true,
+		},
+	);
+	if (yaml.errors.length || (yaml.contents && !isMap(yaml.contents)))
+		throw new RequestError(400, "文档属性须为有效的 YAML 字段列表。");
+	for (const [key, value] of Object.entries(changes)) {
+		if (postStrings.includes(key) && typeof value === "string") {
+			if (key === "title" && !value.trim())
+				throw new RequestError(400, "请输入文章标题。");
+			yaml.set(
+				key,
+				["series", "category"].includes(key) && value
+					? taxonomyName(value)
+					: value,
+			);
+		} else if (postSwitches.includes(key) && typeof value === "boolean") {
+			yaml.set(key, value);
+		} else if (postDates.includes(key) && typeof value === "string") {
+			if (key === "updated" && !value) {
+				removeYamlProperty(yaml, key);
+				continue;
+			}
+			const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
+				? new Date(`${value}T00:00:00Z`)
+				: null;
+			if (!isPublishedDate(date) || date.toISOString().slice(0, 10) !== value)
+				throw new RequestError(400, "请输入有效的文章日期。");
+			// A Date must be emitted as a YAML timestamp for Astro's date schema.
+			const node = yaml.createNode(date);
+			const previous = yaml.get(key, true);
+			node.comment = previous?.comment;
+			node.commentBefore = previous?.commentBefore;
+			yaml.set(key, node);
+		} else if (
+			key === "tags" &&
+			Array.isArray(value) &&
+			value.every((tag) => typeof tag === "string")
+		) {
+			const previous = postProperties(content).tags;
+			setYamlTags(yaml, [
+				...new Set(
+					value.map((tag) =>
+						Array.isArray(previous) && previous.includes(tag)
+							? tag
+							: taxonomyName(tag),
+					),
+				),
+			]);
+		} else if (
+			key === "seriesOrder" &&
+			(value === null || Number.isFinite(value))
+		) {
+			if (value === null) removeYamlProperty(yaml, key);
+			else yaml.set(key, value);
+		} else {
+			throw new RequestError(400, `文档属性 ${key} 的值无效。`);
+		}
+	}
+	const eol = (opening?.[0] ?? content).includes("\r\n") ? "\r\n" : "\n";
+	const header = yaml.toString({ lineWidth: 0 }).replaceAll("\n", eol);
+	if (closing) return opening[0] + header + remainder.slice(closing.index);
+	const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+	return `${bom}---${eol}${header}---${eol}${eol}${content.slice(bom.length)}`;
+}
+
+export function inspectPostProperties({ content, properties }) {
+	if (typeof content !== "string" || Buffer.byteLength(content) > fileLimit)
+		throw new RequestError(400, "文章内容最多支持 2 MB。");
+	const updated =
+		properties === undefined
+			? content
+			: editPostProperties(content, properties);
+	const data = postProperties(updated);
+	const values = Object.fromEntries(
+		postStrings
+			.filter((key) => typeof data[key] === "string")
+			.map((key) => [key, data[key]]),
+	);
+	for (const key of postDates) {
+		if (isPublishedDate(data[key]))
+			values[key] = data[key].toISOString().slice(0, 10);
+	}
+	for (const key of postSwitches) {
+		if (typeof data[key] === "boolean") values[key] = data[key];
+	}
+	if (Array.isArray(data.tags))
+		values.tags = data.tags.filter((name) => typeof name === "string");
+	if (Number.isFinite(data.seriesOrder)) values.seriesOrder = data.seriesOrder;
+	return { values, ...(properties !== undefined && { content: updated }) };
+}
+
+function validatePost(content) {
+	const data = postProperties(content);
+	if (typeof data.title !== "string" || !data.title.trim())
+		throw new RequestError(400, "请在文档属性中填写文章标题。");
+	if (
+		!isPublishedDate(data.published) ||
+		(Object.hasOwn(data, "updated") && !isPublishedDate(data.updated))
+	)
+		throw new RequestError(400, "请在文档属性中填写有效的日期。");
+	if (
+		postStrings.some(
+			(key) =>
+				Object.hasOwn(data, key) &&
+				typeof data[key] !== "string" &&
+				!(key === "category" && data[key] === null),
+		) ||
+		postSwitches.some(
+			(key) => Object.hasOwn(data, key) && typeof data[key] !== "boolean",
+		) ||
+		(Object.hasOwn(data, "tags") &&
+			(!Array.isArray(data.tags) ||
+				data.tags.some((name) => typeof name !== "string"))) ||
+		(Object.hasOwn(data, "seriesOrder") && !Number.isFinite(data.seriesOrder))
+	)
+		throw new RequestError(
+			400,
+			"请检查文档属性中分类、系列、标签或其他字段的格式。",
+		);
+	return data;
+}
+
 function isPublishedDate(value) {
 	return value instanceof Date && Number.isFinite(value.getTime());
 }
@@ -676,7 +898,7 @@ export async function saveDocument(
 	root,
 	kind,
 	name,
-	{ content, revision, create, project },
+	{ content, revision, create, project, postProperties: properties },
 ) {
 	if (
 		kind === "media" ||
@@ -689,7 +911,10 @@ export async function saveDocument(
 	}
 	if (
 		typeof content !== "string" ||
-		(!content.trim() && kind !== "footer" && kind !== "projects")
+		(!content.trim() &&
+			kind !== "footer" &&
+			kind !== "projects" &&
+			kind !== "posts")
 	)
 		throw new RequestError(400, "请填写文件内容。");
 	if (Buffer.byteLength(content) > fileLimit)
@@ -703,10 +928,373 @@ export async function saveDocument(
 	}
 	if (kind === "dynamic") content = normalizeDynamic(content, previous, name);
 	if (kind === "projects") content = normalizeProject(content, project);
+	let optionsUpdate;
+	if (kind === "posts") {
+		if (properties !== undefined)
+			content = editPostProperties(content, properties);
+		optionsUpdate = await preparePostOptions(
+			root,
+			previous,
+			validatePost(content),
+		);
+	}
 	if (Buffer.byteLength(content) > fileLimit)
 		throw new RequestError(413, "文件超过 2 MB。");
+	if (optionsUpdate && create !== true) {
+		const current = await managedFile(root, kind, name);
+		await verifyRevision(current.file, current.entry, revision);
+	}
 	await saveAtomic(file, content, create === true, entry?.mode);
+	if (optionsUpdate) {
+		try {
+			await saveTaxonomyOptions(
+				root,
+				optionsUpdate.catalog,
+				optionsUpdate.next,
+			);
+		} catch (error) {
+			try {
+				const current = await managedFile(root, kind, name);
+				await verifyRevision(current.file, current.entry, version(content));
+				if (create === true) await unlink(file);
+				else await saveAtomic(file, previous, false, entry.mode);
+			} catch {
+				throw new RequestError(
+					409,
+					`选项保存失败，请核对文章 ${name} 的内容。`,
+				);
+			}
+			throw error;
+		}
+	}
 	return documentResult(kind, name, content);
+}
+
+async function readTaxonomyOptions(root) {
+	const dir = await directory(root, ["src", "config"], false);
+	const file = path.join(root, "src", "config", "post-taxonomy.json");
+	const entry = dir && (await info(file));
+	if (entry && (!entry.isFile() || entry.isSymbolicLink()))
+		throw new RequestError(403, "此选项文件不能通过后台访问。");
+	const raw = entry ? await readText(file, entry) : "{}";
+	let saved;
+	try {
+		saved = JSON.parse(raw);
+		if (!saved || typeof saved !== "object" || Array.isArray(saved))
+			throw new Error();
+		for (const key of taxonomyKeys) {
+			if (!Object.hasOwn(saved, key)) continue;
+			if (!Array.isArray(saved[key])) throw new Error();
+			saved[key] = [...new Set(saved[key].map(taxonomyName))];
+		}
+	} catch {
+		throw new RequestError(
+			400,
+			"文章选项文件格式有误，请检查 src/config/post-taxonomy.json。",
+		);
+	}
+	return { file, entry, saved, revision: version(raw) };
+}
+
+function postTaxonomyValues(data, key) {
+	const values = key === "tags" ? data[key] : [data[key]];
+	return Array.isArray(values)
+		? [
+				...new Set(
+					values
+						.filter((value) => typeof value === "string" && value.trim())
+						.map((value) => (key === "tags" ? value : value.trim())),
+				),
+			]
+		: [];
+}
+
+async function preparePostOptions(root, previous, data) {
+	let old = {};
+	// A malformed older header must not prevent the author from repairing it.
+	try {
+		if (previous) old = postProperties(previous);
+	} catch (error) {
+		if (!(error instanceof RequestError)) throw error;
+	}
+	const additions = Object.fromEntries(
+		taxonomyKeys.map((key) => {
+			const existing = new Set(postTaxonomyValues(old, key));
+			return [
+				key,
+				postTaxonomyValues(data, key).filter(
+					(name) =>
+						!existing.has(name) &&
+						name === name.trim() &&
+						name.length <= 120 &&
+						!/\p{Cc}/u.test(name),
+				),
+			];
+		}),
+	);
+	if (!Object.values(additions).some((names) => names.length)) return;
+	const catalog = await readTaxonomyOptions(root);
+	const next = { ...catalog.saved };
+	let changed = false;
+	for (const key of taxonomyKeys) {
+		const names = new Set(next[key] ?? []);
+		const size = names.size;
+		for (const name of additions[key]) names.add(name);
+		if (names.size === size) continue;
+		next[key] = [...names];
+		changed = true;
+	}
+	if (changed) return { catalog, next };
+}
+
+async function saveTaxonomyOptions(root, catalog, next) {
+	const fresh = await readTaxonomyOptions(root);
+	if (fresh.revision !== catalog.revision)
+		throw new RequestError(409, "选项已有更新，请刷新管理列表后重试。");
+	const content = `${JSON.stringify(next, null, "\t")}\n`;
+	if (Buffer.byteLength(content) > fileLimit)
+		throw new RequestError(413, "文章选项文件超过 2 MB。");
+	await directory(root, ["src", "config"], true);
+	await saveAtomic(catalog.file, content, !catalog.entry, catalog.entry?.mode);
+}
+
+async function readPostTaxonomy(root) {
+	const catalog = await readTaxonomyOptions(root);
+	const entries = Object.fromEntries(
+		taxonomyKeys.map((key) => [
+			key,
+			new Map((catalog.saved[key] ?? []).map((name) => [name, []])),
+		]),
+	);
+	const warnings = [];
+	for (const { name } of await listFiles(root, "posts")) {
+		try {
+			const { content, revision } = await getDocument(root, "posts", name);
+			const data = postProperties(content);
+			const article = {
+				name,
+				revision,
+				title:
+					typeof data.title === "string" && data.title.trim()
+						? data.title
+						: name,
+				draft: data.draft === true,
+				published: isPublishedDate(data.published)
+					? data.published.toISOString()
+					: "",
+				order: Number.isFinite(data.seriesOrder) ? data.seriesOrder : null,
+			};
+			for (const key of taxonomyKeys) {
+				for (const value of postTaxonomyValues(data, key)) {
+					if (!entries[key].has(value)) entries[key].set(value, []);
+					entries[key].get(value).push(article);
+				}
+			}
+		} catch (error) {
+			if (!(error instanceof RequestError)) throw error;
+			warnings.push(name);
+		}
+	}
+	return { ...catalog, entries, warnings };
+}
+
+export async function getPostTaxonomy(root, optionsOnly) {
+	const { entries, revision, warnings } = await readPostTaxonomy(root);
+	const ordered = (key) =>
+		[...entries[key].keys()].sort((a, b) => a.localeCompare(b, "zh-CN"));
+	if (optionsOnly)
+		return Object.fromEntries(taxonomyKeys.map((key) => [key, ordered(key)]));
+	return {
+		revision,
+		warnings,
+		entries: Object.fromEntries(
+			taxonomyKeys.map((key) => [
+				key,
+				ordered(key).map((name) => ({
+					name,
+					articles: entries[key]
+						.get(name)
+						.sort(
+							(a, b) =>
+								(key === "series"
+									? (a.order ?? Number.POSITIVE_INFINITY) -
+										(b.order ?? Number.POSITIVE_INFINITY)
+									: 0) ||
+								b.published.localeCompare(a.published) ||
+								a.title.localeCompare(b.title),
+						),
+				})),
+			]),
+		),
+	};
+}
+
+function checkTaxonomyReferences(articles, references) {
+	if (
+		!Array.isArray(references) ||
+		references.some((item) => !item || typeof item.name !== "string")
+	)
+		throw new RequestError(400, "文章引用清单格式无效。");
+	const expected = new Map(
+		references.map(({ name, revision }) => [name, revision]),
+	);
+	for (const article of articles) {
+		if (expected.get(article.name) !== article.revision)
+			throw new RequestError(
+				409,
+				`${article.name} 已修改，请刷新管理列表后重试。`,
+			);
+		expected.delete(article.name);
+	}
+	if (expected.size)
+		throw new RequestError(
+			409,
+			`${expected.keys().next().value} 的关联已变更，请刷新管理列表后重试。`,
+		);
+}
+
+export async function changePostTaxonomy(
+	root,
+	{ action, key, name, target, revision, references, orders },
+) {
+	if (
+		typeof key !== "string" ||
+		!Object.hasOwn(taxonomyLabels, key) ||
+		!["create", "rename", "merge", "remove", "sort"].includes(action)
+	)
+		throw new RequestError(400, "文章管理操作无效。");
+	if (typeof name !== "string" || !name.trim())
+		throw new RequestError(400, "请输入名称。");
+	if (key !== "tags" || action === "create") name = name.trim();
+	const catalog = await readPostTaxonomy(root);
+	const options = catalog.entries[key];
+	const label = taxonomyLabels[key];
+	const articles = options.get(name);
+	if (catalog.revision !== revision)
+		throw new RequestError(409, "选项已有更新，请刷新管理列表后重试。");
+	if (action === "create") {
+		name = taxonomyName(name);
+		if (options.has(name)) throw new RequestError(409, `已存在同名${label}。`);
+	} else {
+		if (!articles)
+			throw new RequestError(409, `此${label}已变更，请刷新管理列表后重试。`);
+		checkTaxonomyReferences(articles, references);
+		if (action !== "sort" && catalog.warnings.length)
+			throw new RequestError(
+				409,
+				`无法确认完整引用，请先检查 ${catalog.warnings[0]}。`,
+			);
+	}
+	if (action === "rename" || action === "merge") {
+		target = taxonomyName(target);
+		if (target === name || options.has(target) !== (action === "merge"))
+			throw new RequestError(
+				409,
+				action === "merge"
+					? `请选择另一个已有${label}。`
+					: `已存在同名${label}，请使用合并。`,
+			);
+	}
+	const orderChanges = new Map();
+	if (action === "sort") {
+		const members = new Set(articles.map((article) => article.name));
+		if (
+			key !== "series" ||
+			!Array.isArray(orders) ||
+			!orders.every(
+				(item) =>
+					item &&
+					members.has(item.name) &&
+					(item.order === null || Number.isFinite(item.order)),
+			)
+		)
+			throw new RequestError(400, "系列顺序无效。");
+		for (const item of orders) orderChanges.set(item.name, item.order);
+	}
+	const pending = [];
+	for (const article of articles ?? []) {
+		if (action === "sort" && !orderChanges.has(article.name)) continue;
+		const { file, entry } = await managedFile(root, "posts", article.name);
+		const old = await verifyRevision(file, entry, article.revision);
+		const data = postProperties(old);
+		const replacement = action === "remove" ? "" : target;
+		const changes =
+			action === "sort"
+				? { seriesOrder: orderChanges.get(article.name) }
+				: key === "tags"
+					? {
+							tags: data.tags.flatMap((tag) =>
+								tag === name ? (replacement ? [replacement] : []) : [tag],
+							),
+						}
+					: {
+							[key]: replacement,
+							...(key === "series" && !replacement && { seriesOrder: null }),
+						};
+		let content;
+		try {
+			content = editPostProperties(old, changes);
+			validatePost(content);
+			if (
+				changes.seriesOrder === null &&
+				Object.hasOwn(postProperties(content), "seriesOrder")
+			)
+				throw new RequestError(400, "请在 YAML 中清除继承的系列顺序。");
+		} catch (error) {
+			if (!(error instanceof RequestError)) throw error;
+			throw new RequestError(error.status, `${article.name}：${error.message}`);
+		}
+		if (Buffer.byteLength(content) > fileLimit)
+			throw new RequestError(413, `${article.name} 超过 2 MB。`);
+		if (content !== old)
+			pending.push({ ...article, file, entry, old, content });
+	}
+	const applied = [];
+	try {
+		for (const item of pending) {
+			const current = await managedFile(root, "posts", item.name);
+			try {
+				await verifyRevision(current.file, current.entry, item.revision);
+			} catch (error) {
+				if (!(error instanceof RequestError)) throw error;
+				throw new RequestError(error.status, `${item.name}：${error.message}`);
+			}
+			await saveAtomic(item.file, item.content, false, item.entry.mode);
+			applied.push(item);
+		}
+		if (action !== "sort") {
+			const next = new Set(catalog.saved[key] ?? []);
+			if (action === "create") next.add(name);
+			else next.delete(name);
+			if (action === "rename" || action === "merge") next.add(target);
+			await saveTaxonomyOptions(root, catalog, {
+				...catalog.saved,
+				[key]: [...next],
+			});
+		}
+	} catch (error) {
+		const failures = [];
+		for (const item of applied.reverse()) {
+			try {
+				const current = await managedFile(root, "posts", item.name);
+				await verifyRevision(
+					current.file,
+					current.entry,
+					version(item.content),
+				);
+				await saveAtomic(item.file, item.old, false, item.entry.mode);
+			} catch {
+				failures.push(item.name);
+			}
+		}
+		if (failures.length)
+			throw new RequestError(
+				409,
+				`批量修改未完成，以下文件需要核对：${failures.join("、")}。`,
+			);
+		throw error;
+	}
+	return { updated: applied.length };
 }
 
 const formats = {

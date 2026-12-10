@@ -219,6 +219,7 @@ const directory = {
 			"文章卡片、分页、沉浸阅读与 RSS",
 			"site",
 		],
+		["post-taxonomy", "系列、分类与标签", "维护文章选项、引用和系列篇序"],
 		["advanced-font", "站点字体", "字体库、标题字体与代码字体", "font"],
 		["advanced-code", "代码块", "代码高亮、长代码折叠与语言徽章", "code-block"],
 		["advanced-mermaid", "Mermaid 图表", "浅色和深色图表主题", "mermaid"],

@@ -14,6 +14,7 @@ import { createPublisher } from "./release.mjs";
 import {
 	audioLimit,
 	changeAlbumPhotos,
+	changePostTaxonomy,
 	deleteFile,
 	getAlbumPhoto,
 	getAlbumPhotos,
@@ -22,6 +23,8 @@ import {
 	getDocument,
 	getMedia,
 	getMotionPhotoCover,
+	getPostTaxonomy,
+	inspectPostProperties,
 	listFiles,
 	RequestError,
 	saveAlbum,
@@ -83,6 +86,14 @@ const staticFiles = new Map([
 	["/app.js", ["admin/public/app.js", "text/javascript; charset=utf-8"]],
 	["/ui.js", ["admin/public/ui.js", "text/javascript; charset=utf-8"]],
 	["/drafts.js", ["admin/public/drafts.js", "text/javascript; charset=utf-8"]],
+	[
+		"/post-properties.js",
+		["admin/public/post-properties.js", "text/javascript; charset=utf-8"],
+	],
+	[
+		"/post-taxonomy.js",
+		["admin/public/post-taxonomy.js", "text/javascript; charset=utf-8"],
+	],
 	[
 		"/markdown-editor.js",
 		["admin/public/markdown-editor.js", "text/javascript; charset=utf-8"],
@@ -335,6 +346,25 @@ async function serve(request, response) {
 	if (pathname === "/api/markdown-preview" && method === "POST") {
 		const { content } = await body(request, 5 * 1024 * 1024);
 		return json(response, { html: markdownPreview(content) });
+	}
+	if (pathname === "/api/post-properties" && method === "POST") {
+		return json(
+			response,
+			inspectPostProperties(await body(request, 5 * 1024 * 1024)),
+		);
+	}
+	if (pathname === "/api/post-taxonomy" && method === "GET") {
+		return json(
+			response,
+			await getPostTaxonomy(workspace, target.searchParams.has("options")),
+		);
+	}
+	if (pathname === "/api/post-taxonomy" && method === "PUT") {
+		const data = await body(request, 5 * 1024 * 1024);
+		return json(
+			response,
+			await write(() => changePostTaxonomy(workspace, data)),
+		);
 	}
 	const album = target.searchParams.get("album");
 	if (pathname === "/api/motion-photo" && method === "POST") {

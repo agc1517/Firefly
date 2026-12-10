@@ -760,6 +760,142 @@ h3 {
 .md-properties .field {
 	margin-bottom: 11px;
 }
+.post-properties,
+.taxonomy-record {
+	min-width: 0;
+	padding: 0 14px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+}
+.post-properties summary,
+.taxonomy-record summary {
+	min-height: 44px;
+	padding-block: 11px;
+	cursor: pointer;
+	font-weight: 650;
+	overflow-wrap: anywhere;
+}
+.post-properties[open] {
+	padding-bottom: 12px;
+}
+.post-fields,
+.post-advanced .fields {
+	padding: 4px 0 12px;
+}
+.post-properties .toggle {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 44px;
+	gap: 10px;
+	padding: 6px 11px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+}
+.property-label {
+	font-weight: 650;
+}
+.post-switches,
+.taxonomy-chips,
+.taxonomy-results {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 7px;
+}
+.taxonomy-chips:empty {
+	display: none;
+}
+.taxonomy-chip {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	gap: 6px;
+	padding-inline-start: 10px;
+	border-radius: 10px;
+	background: var(--accent-wash);
+	overflow-wrap: anywhere;
+}
+.taxonomy-chip .button {
+	min-width: 44px;
+	min-height: 44px;
+	padding: 4px;
+	border: 0;
+	background: transparent;
+}
+.taxonomy-picker {
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	padding-inline: 10px;
+}
+.taxonomy-results {
+	max-height: 210px;
+	overflow-y: auto;
+	margin-block: 7px 10px;
+}
+.taxonomy-results .button {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.taxonomy-tabs {
+	padding: 12px 18px 0;
+}
+.taxonomy-tabs [aria-pressed="true"] {
+	color: var(--accent);
+	background: var(--accent-wash);
+}
+.taxonomy-tools,
+.taxonomy-operations,
+.taxonomy-inline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 10px;
+}
+.taxonomy-tools > *,
+.taxonomy-operations > .taxonomy-inline,
+.taxonomy-inline .field {
+	flex: 1 1 145px;
+	min-width: 0;
+}
+.taxonomy-list,
+.taxonomy-record-content,
+.taxonomy-panel {
+	display: grid;
+	gap: 10px;
+}
+.taxonomy-summary strong {
+	margin-inline: 4px 9px;
+}
+.taxonomy-record-content {
+	padding-block-end: 13px;
+}
+.taxonomy-articles {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.taxonomy-article {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-block: 7px;
+	border-top: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+.taxonomy-article small {
+	display: block;
+}
+.taxonomy-article input {
+	flex: 0 0 6rem;
+	width: 6rem;
+}
+.taxonomy-status {
+	margin-inline: 18px;
+}
+:is(.taxonomy-status, .post-properties .help):empty {
+	display: none;
+}
 .md-metadata,
 .md-source {
 	font-family: "Cascadia Code", Consolas, "Noto Sans Mono CJK SC", monospace;
