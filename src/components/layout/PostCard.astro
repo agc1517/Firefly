@@ -22,7 +22,6 @@ interface Props {
 	description: string;
 	draft: boolean;
 	pinned?: boolean;
-	password?: boolean;
 	style: string;
 	loading?: "lazy" | "eager";
 }
@@ -36,11 +35,11 @@ const {
 	image,
 	description,
 	pinned,
-	password,
 	style,
 	loading = "lazy",
 } = Astro.props;
 const className = Astro.props.class;
+const isEncrypted = Boolean(entry.data.password);
 
 // 处理随机图：如果image为"api"，则从配置的API获取随机图
 const processedImage = processCoverImageSync(image, entry.id);
@@ -96,7 +95,9 @@ const hiddenTags = tagList.slice(bottomTags.length);
 const hiddenTagCount = hiddenTags.length;
 
 const { remarkPluginFrontmatter } = await render(entry);
-const descriptionText = description || remarkPluginFrontmatter.excerpt || "";
+const descriptionText =
+	description.trim() ||
+	(isEncrypted ? "" : (remarkPluginFrontmatter.excerpt ?? ""));
 const words = remarkPluginFrontmatter.words;
 const minutes = remarkPluginFrontmatter.minutes;
 ---
@@ -134,7 +135,7 @@ const minutes = remarkPluginFrontmatter.minutes;
       {title}
 
       {
-        password && (
+        isEncrypted && (
           <Icon
             name="material-symbols:lock-outline"
             class="inline text-2xl align-middle -translate-y-px"
@@ -168,7 +169,7 @@ const minutes = remarkPluginFrontmatter.minutes;
         "transition text-75 md:pr-4 description grow",
         { "description-clamped": shouldClampDescription },
       ]}
-      title={descriptionText}
+      title={descriptionText || undefined}
     >
       {descriptionText}
     </div>
