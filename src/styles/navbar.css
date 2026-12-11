@@ -231,6 +231,34 @@ html[data-has-wallpaper] #navbar[data-transparent-mode="semifull"]:not(.scrolled
     transition: none !important;
 }
 
+/* ============================================
+ * 窄桌面视口的带图标导航使用紧凑布局，保留文字提示。
+ * ============================================ */
+@media (64rem <= width < 80rem) {
+    #navbar .dropdown-container > [data-has-icon="true"] .navbar-link-label,
+    #navbar .dropdown-container > [data-has-icon="true"] .navbar-external-icon {
+        display: none;
+    }
+
+    #navbar .dropdown-container > a[data-has-icon="true"] {
+        width: 2.5rem;
+        padding-inline: 0;
+        justify-content: center;
+    }
+
+    #navbar .dropdown-container > button[data-has-icon="true"].dropdown-trigger {
+        padding-inline: 0.625rem 1.45rem;
+    }
+
+    #navbar .dropdown-container > button[data-has-icon="true"].dropdown-trigger .dropdown-arrow {
+        right: 0.25rem;
+    }
+
+    #navbar .dropdown-container .navbar-link-icon {
+        font-size: 1.22rem;
+    }
+}
+
 
 
 /* ============================================

@@ -24,17 +24,21 @@ const hasChildren = processedLink.children && processedLink.children.length > 0;
 
 <div class:list={["dropdown-container", className]} data-dropdown>
 	{hasChildren ? (
-		<button 
-			class="btn-plain scale-animation rounded-lg h-10 font-bold px-4 pr-8 active:scale-95 dropdown-trigger relative"
+		<button
+			type="button"
+			class="btn-plain scale-animation rounded-lg h-10 font-bold px-3.5 pr-7.5 active:scale-95 dropdown-trigger relative whitespace-nowrap"
+			aria-label={processedLink.name}
+			title={processedLink.name}
 			aria-expanded="false"
 			aria-haspopup="true"
+			data-has-icon={processedLink.icon ? "true" : undefined}
 			data-dropdown-trigger
 		>
-			<div class="flex items-center gap-1.5">
-				{processedLink.icon && <Icon name={processedLink.icon} class="text-[1.1rem] mr-1.5 navbar-icon" />}
-				{processedLink.name}
-			</div>
-			<Icon name="material-symbols:keyboard-arrow-down-rounded" class="text-[1.2rem] transition-transform duration-200 dropdown-arrow absolute right-2.5 top-1/2 -translate-y-1/2" />
+			<span class="flex items-center gap-1.5">
+				{processedLink.icon && <Icon name={processedLink.icon} aria-hidden="true" class="text-[1.1rem] shrink-0 navbar-link-icon" />}
+				<span class="navbar-link-label">{processedLink.name}</span>
+			</span>
+			<Icon name="material-symbols:keyboard-arrow-down-rounded" class="text-[1.15rem] transition-transform duration-200 dropdown-arrow absolute right-2 top-1/2 -translate-y-1/2" />
 		</button>
 		<div class="dropdown-menu" data-dropdown-menu>
 			<DropdownPanel class="dropdown-content">
@@ -55,17 +59,19 @@ const hasChildren = processedLink.children && processedLink.children.length > 0;
 			</DropdownPanel>
 		</div>
 	) : (
-		<a 
-			aria-label={processedLink.name} 
-			href={processedLink.external ? processedLink.url : url(processedLink.url)} 
+		<a
+			aria-label={processedLink.name}
+			title={processedLink.name}
+			href={processedLink.external ? processedLink.url : url(processedLink.url)}
 			target={processedLink.external ? "_blank" : null}
-			class="btn-plain scale-animation rounded-lg h-10 font-bold px-4 active:scale-95"
+			data-has-icon={processedLink.icon ? "true" : undefined}
+			class="btn-plain scale-animation rounded-lg h-10 font-bold px-3.5 active:scale-95 whitespace-nowrap"
 		>
-			<div class="flex items-center gap-1.5">
-				{processedLink.icon && <Icon name={processedLink.icon} class="text-[1.1rem] mr-1.5 navbar-icon" />}
-				{processedLink.name}
-				{processedLink.external && <Icon name="fa7-solid:arrow-up-right-from-square" class="text-[0.875rem] transition -translate-y-px ml-1 text-black/20 dark:text-white/20" />}
-			</div>
+			<span class="flex items-center gap-1.5">
+				{processedLink.icon && <Icon name={processedLink.icon} aria-hidden="true" class="text-[1.1rem] shrink-0 navbar-link-icon" />}
+				<span class="navbar-link-label">{processedLink.name}</span>
+				{processedLink.external && <Icon name="fa7-solid:arrow-up-right-from-square" class="navbar-external-icon text-[0.875rem] shrink-0 transition -translate-y-px ml-0.5 text-black/20 dark:text-white/20" />}
+			</span>
 		</a>
 	)}
 </div>
