@@ -290,6 +290,7 @@ html {
 body {
 	margin: 0;
 	min-height: 100vh;
+	overflow-x: clip;
 	background: var(--page-bg);
 	color: var(--text);
 	font-size: 15px;
@@ -763,6 +764,7 @@ label,
 	width: 100%;
 	min-width: 0;
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 16px;
 	align-content: start;
 }
@@ -775,6 +777,8 @@ label,
 	justify-content: space-between;
 	align-items: center;
 	gap: 12px;
+	min-width: 0;
+	max-width: 100%;
 	min-height: 56px;
 	padding: 8px 14px 8px 18px;
 	border-radius: var(--radius-large);
@@ -3255,6 +3259,7 @@ body:has(#notice:not([hidden])) .back-to-top {
    -------------------------------------------------------------------------- */
 .view-stack {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 16px;
 	min-width: 0;
 }
@@ -3818,8 +3823,42 @@ body:has(#notice:not([hidden])) .back-to-top {
 	.topbar {
 		position: static;
 		min-height: 50px;
-		padding: 6px 10px 6px 14px;
+		padding: 6px 10px 6px 12px;
+		gap: 8px;
 		font-size: 0.85rem;
+	}
+	.breadcrumb-list > .breadcrumb-item:first-child:not(:only-child),
+	.breadcrumb-list > .breadcrumb-item:nth-child(2) > .breadcrumb-sep {
+		display: none;
+	}
+	.breadcrumb-link,
+	.breadcrumb-current {
+		display: block;
+		padding: 4px 6px;
+		font-size: 0.84rem;
+		max-width: 140px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.top-actions {
+		gap: 6px;
+	}
+	.top-publish {
+		padding: 0 11px;
+		font-size: 0.82rem;
+	}
+	.document-toolbar-search {
+		flex: 1 1 100%;
+		max-width: none;
+	}
+	.subnav-tabs {
+		padding: 6px 8px;
+		gap: 4px;
+	}
+	.subnav-tabs .button {
+		min-height: 34px;
+		padding: 4px 11px;
+		font-size: 0.82rem;
 	}
 	.hero {
 		min-height: 128px;
@@ -3961,6 +4000,12 @@ body:has(#notice:not([hidden])) .back-to-top {
 	}
 	.taxonomy-chip .button {
 		min-width: 44px;
+	}
+}
+
+@media (max-width: 690px) and (pointer: coarse) {
+	.subnav-tabs .button {
+		min-height: 44px;
 	}
 }
 
