@@ -81,6 +81,7 @@ const readingFields = siteFields(
 	"feed",
 );
 const serviceFields = siteFields("bilibili", "bangumi", "vndb", "mal");
+const themeFields = siteFields("themeColor", "pageWidth", "card");
 advancedGroups["advanced-site"].exclude = [
 	...readingFields,
 	...serviceFields,
@@ -88,10 +89,24 @@ advancedGroups["advanced-site"].exclude = [
 	"siteConfig.lang",
 	"pages",
 ];
+advancedGroups["advanced-site-info"] = {
+	...advancedGroups["advanced-site"],
+	name: "站点基础资料",
+	exclude: [
+		...readingFields,
+		...serviceFields,
+		...themeFields,
+		...siteFields("navbar", "imageOptimization"),
+		"siteConfig.lang",
+		"pages",
+	],
+};
 const siteViews = {
 	reading: [readingFields, "文章与订阅"],
 	collections: [serviceFields, "追番与收藏页"],
 	branding: [siteFields("navbar", "favicon"), "标识与导航栏外观"],
+	"navbar-style": [siteFields("navbar"), "导航栏标识与外观"],
+	theme: [themeFields, "主题配色与卡片外观"],
 	images: [siteFields("imageOptimization"), "图片优化"],
 };
 for (const [id, [include, name]] of Object.entries(siteViews)) {

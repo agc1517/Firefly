@@ -4,8 +4,8 @@ import {
 	cp,
 	lstat,
 	mkdir,
-	readFile,
 	readdir,
+	readFile,
 	readlink,
 	rename,
 	rm,
@@ -84,7 +84,14 @@ async function prune(versions, current, previous) {
 export async function createPublisher(root, releaseRoot) {
 	const live = path.join(releaseRoot, "current");
 	const stateFile = path.join(releaseRoot, "publish-status.json");
-	let job = { id: null, phase: "idle", started: null, finished: null, log: "" };
+	let job = {
+		id: null,
+		phase: "idle",
+		started: null,
+		finished: null,
+		log: "",
+		lastSavedAt: null,
+	};
 
 	async function persist(status) {
 		await mkdir(releaseRoot, { recursive: true });
@@ -102,14 +109,19 @@ export async function createPublisher(root, releaseRoot) {
 
 	try {
 		const saved = JSON.parse(await readFile(stateFile, "utf8"));
-		if (
-			saved &&
-			typeof saved.id === "string" &&
-			/^\d{13}-[a-f0-9-]{36}$/.test(saved.id) &&
-			["building", "success", "failure"].includes(saved.phase) &&
-			typeof saved.log === "string"
-		)
-			job = saved;
+		if (saved && typeof saved === "object") {
+			if (
+				typeof saved.id === "string" &&
+				/^\d{13}-[a-f0-9-]{36}$/.test(saved.id) &&
+				["building", "success", "failure"].includes(saved.phase) &&
+				typeof saved.log === "string"
+			) {
+				job = { ...job, ...saved };
+			}
+			if (typeof saved.lastSavedAt === "string") {
+				job.lastSavedAt = saved.lastSavedAt;
+			}
+		}
 	} catch (error) {
 		if (error.code !== "ENOENT") console.error(error);
 	}
@@ -214,6 +226,7 @@ export async function createPublisher(root, releaseRoot) {
 				started: new Date().toISOString(),
 				finished: null,
 				log: "",
+				lastSavedAt: previous.lastSavedAt ?? null,
 			};
 			try {
 				await persist(job);
@@ -223,6 +236,10 @@ export async function createPublisher(root, releaseRoot) {
 			}
 			void publish();
 		},
+		async markDirty() {
+			job = { ...job, lastSavedAt: new Date().toISOString() };
+			await persist(job);
+		},
 		async status() {
 			const active = await stat(path.join(live, "index.html")).catch(
 				(error) => {
@@ -230,13 +247,20 @@ export async function createPublisher(root, releaseRoot) {
 					return null;
 				},
 			);
+			const publishedAt = active?.mtime.toISOString() ?? null;
+			const lastSavedAt = job.lastSavedAt ?? null;
+			const hasPendingChanges = Boolean(
+				lastSavedAt && (!publishedAt || lastSavedAt > publishedAt),
+			);
 			return {
 				id: job.id,
 				phase: job.phase,
 				started: job.started,
 				finished: job.finished,
 				log: stripVTControlCharacters(job.log),
-				publishedAt: active?.mtime.toISOString() ?? null,
+				publishedAt,
+				lastSavedAt,
+				hasPendingChanges,
 			};
 		},
 	};

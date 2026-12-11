@@ -1,4 +1,5 @@
 import { splitDocument } from "./markdown-editor.js";
+import { createImageFieldControl } from "./media-picker.js";
 import { button, element, help } from "./ui.js";
 
 export const taxonomyLabels = {
@@ -135,7 +136,10 @@ function taxonomyPicker(key, initial, options, update) {
 	);
 }
 
-export function postPropertiesEditor(source, { request, changed, restored }) {
+export function postPropertiesEditor(
+	source,
+	{ request, changed, notify, restored },
+) {
 	let edits = { ...restored };
 	const structured = element("div", "fields post-fields");
 	const raw = element("textarea", "md-metadata");
@@ -250,8 +254,26 @@ export function postPropertiesEditor(source, { request, changed, restored }) {
 			control.addEventListener("change", () => update(key, control.checked));
 			switches.append(element("label", "toggle", label, control));
 		}
+		const coverInput = element("input");
+		coverInput.type = "text";
+		coverInput.id = "post-image";
+		coverInput.value = Object.hasOwn(edits, "image")
+			? (edits.image ?? "")
+			: (values.image ?? "");
+		coverInput.placeholder =
+			"可从媒体库选择、填图片网址，或填 api 使用随机封面";
+		coverInput.addEventListener("input", () =>
+			update("image", coverInput.value),
+		);
+		const coverCaption = element("label", "", "封面图片");
+		coverCaption.htmlFor = coverInput.id;
+		const coverField = element(
+			"div",
+			"field wide",
+			coverCaption,
+			createImageFieldControl(coverInput, { request, notify }).node,
+		);
 		for (const input of [
-			["image", "封面地址", "text"],
 			["lang", "文章语言", "text"],
 			["author", "作者", "text"],
 			["slug", "自定义链接路径", "text"],
@@ -264,6 +286,7 @@ export function postPropertiesEditor(source, { request, changed, restored }) {
 			advanced.append(inputFor(input));
 		structured.replaceChildren(
 			...inputs.map(inputFor),
+			coverField,
 			pickers[1],
 			pickers[0],
 			order,

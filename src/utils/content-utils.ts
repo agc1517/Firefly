@@ -125,7 +125,33 @@ export async function getSeriesPosts(
 	return { seriesName, posts, currentIndex };
 }
 
-export type Series = { name: string; count: number; posts: PostForList[] };
+export type Series = {
+	name: string;
+	count: number;
+	description?: string;
+	posts: PostForList[];
+};
+
+type PostTaxonomyCatalog = {
+	seriesDescriptions?: Record<string, string>;
+};
+
+const postTaxonomyModules = import.meta.glob<PostTaxonomyCatalog>(
+	"../config/post-taxonomy.json",
+	{ eager: true, import: "default" },
+);
+
+function getSeriesDescriptions(): Map<string, string> {
+	const [catalog] = Object.values(postTaxonomyModules);
+	const descriptions = catalog?.seriesDescriptions;
+	if (
+		!descriptions ||
+		typeof descriptions !== "object" ||
+		Array.isArray(descriptions)
+	)
+		return new Map();
+	return new Map(Object.entries(descriptions));
+}
 
 /**
  * 获取全站所有系列（按文章中 series 字段分组，每组内部按系列序号排序）
@@ -133,6 +159,7 @@ export type Series = { name: string; count: number; posts: PostForList[] };
  */
 export async function getSeriesList(): Promise<Series[]> {
 	const allPosts = await getSortedPostsList();
+	const descriptions = getSeriesDescriptions();
 
 	const groupMap = new Map<string, PostForList[]>();
 	for (const post of allPosts) {
@@ -145,7 +172,14 @@ export async function getSeriesList(): Promise<Series[]> {
 	const seriesList: Series[] = [];
 	for (const [name, posts] of groupMap) {
 		posts.sort(sortBySeriesOrder);
-		seriesList.push({ name, count: posts.length, posts });
+		const rawDesc = descriptions.get(name);
+		const description = typeof rawDesc === "string" ? rawDesc.trim() : "";
+		seriesList.push({
+			name,
+			count: posts.length,
+			...(description ? { description } : {}),
+			posts,
+		});
 	}
 
 	seriesList.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));

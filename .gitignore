@@ -22,6 +22,8 @@ pnpm-debug.log*
 # environment variables
 .env
 .env.production
+# Runtime article taxonomy managed by the admin
+/src/config/post-taxonomy.json
 
 # macOS-specific files
 .DS_Store

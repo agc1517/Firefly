@@ -1,4 +1,7 @@
+import { createImageFieldControl, previewSrc } from "./media-picker.js";
 import {
+	absoluteWebUrl,
+	badge,
 	button,
 	cardHeader,
 	element,
@@ -52,10 +55,8 @@ function photoSource(album, photo, thumbnail) {
 			return "";
 		}
 	}
-	const url = URL.parse(photo.url);
-	return url?.protocol === "https:" && !url.username && !url.password
-		? url.href
-		: "";
+	const url = absoluteWebUrl(photo.url);
+	return url?.protocol === "https:" ? url.href : "";
 }
 
 function image(album, photo, className) {
@@ -84,7 +85,16 @@ function image(album, photo, className) {
 
 export function galleryManager(
 	initial,
-	{ request, changed, clean, dirty, mayLeave, notify },
+	{
+		request,
+		changed,
+		clean,
+		dirty,
+		mayLeave,
+		notify,
+		onAlbumChange,
+		headerAction = null,
+	},
 ) {
 	let catalog = initial;
 	let album;
@@ -97,11 +107,21 @@ export function galleryManager(
 	error.setAttribute("role", "alert");
 	error.hidden = true;
 	const root = element("div", "gallery-manager", error);
-	const add = button("新建相册", { icon: "plus" });
+	const add = button("新建相册", { icon: "plus", style: "primary" });
+	const headActions = element(
+		"div",
+		"actions",
+		...(headerAction ? [headerAction] : []),
+		add,
+	);
 	const sidebar = element(
 		"section",
 		"card gallery-index",
-		cardHeader("相册", "", add),
+		cardHeader(
+			"相册列表",
+			"选择下方相册管理照片、封面或访问密码。",
+			headActions,
+		),
 		index,
 	);
 	root.append(element("div", "gallery-layout", sidebar, detail));
@@ -129,13 +149,36 @@ export function galleryManager(
 	function renderIndex() {
 		add.disabled = !catalog.editable;
 		const items = catalog.albums.map((entry) => {
+			const thumb = element("span", "album-index-thumb", icon("image"));
+			const coverUrl = entry.cover ? previewSrc(entry.cover) : "";
+			if (coverUrl) {
+				const img = element("img");
+				img.src = coverUrl;
+				img.alt = "";
+				img.loading = "lazy";
+				img.addEventListener("load", () => thumb.classList.add("has-image"));
+				img.addEventListener("error", () => img.remove());
+				thumb.append(img);
+			}
+			const meta = element(
+				"small",
+				"file-submeta",
+				entry.id,
+				...(entry.protected ? [badge("已加密", "accent")] : []),
+			);
 			const label = element(
 				"span",
 				"",
-				entry.name || entry.id,
-				element("small", "", entry.id),
+				element("strong", "file-title", entry.name || entry.id),
+				meta,
 			);
-			const row = element("button", "file", label, icon("chevron"));
+			const row = element(
+				"button",
+				"file album-index-card",
+				thumb,
+				label,
+				icon("chevron"),
+			);
 			row.type = "button";
 			row.setAttribute("aria-pressed", String(entry.id === album?.id));
 			row.addEventListener("click", () => {
@@ -152,6 +195,9 @@ export function galleryManager(
 		clean();
 		displayError();
 		album = catalog.albums.find((entry) => entry.id === id);
+		onAlbumChange?.(
+			album ? { id: album.id, name: album.name || album.id } : null,
+		);
 		renderIndex();
 		detail.replaceChildren(
 			element("div", "card card-body empty", "正在加载相册…"),
@@ -210,16 +256,74 @@ export function galleryManager(
 			initialValues[key] = input.value;
 			inputs[key] = input;
 			input.addEventListener("input", changed);
+			const wide =
+				(kind === "textarea" && key === "description") || key === "cover";
+			const controlNode =
+				key === "cover"
+					? createImageFieldControl(input, { request, notify }).node
+					: input;
+			controls.append(
+				element("div", `field${wide ? " wide" : ""}`, caption, controlNode),
+			);
+		}
+		const passwordLocked = entry?.locked.includes("password") ?? false;
+		const passwordInput = element("input");
+		passwordInput.type = "password";
+		passwordInput.id = "album-password";
+		passwordInput.autocomplete = "new-password";
+		passwordInput.disabled = passwordLocked;
+		passwordInput.placeholder = entry?.protected
+			? "留空保持原密码不变，输入新密码可替换"
+			: "留空为公开相册，填写后需密码访问";
+		passwordInput.addEventListener("input", changed);
+		const passwordLabel = element(
+			"label",
+			"",
+			entry?.protected ? "修改访问密码" : "设置访问密码（可选）",
+		);
+		passwordLabel.htmlFor = passwordInput.id;
+
+		const hintInput = element("input");
+		hintInput.type = "text";
+		hintInput.id = "album-passwordHint";
+		hintInput.value = entry?.passwordHint ?? "";
+		hintInput.disabled = entry?.locked.includes("passwordHint") ?? false;
+		hintInput.placeholder = "密码输入错误时显示的提示语（可选）";
+		hintInput.addEventListener("input", changed);
+		initialValues.passwordHint = hintInput.value;
+		inputs.passwordHint = hintInput;
+		const hintLabel = element("label", "", "密码提示");
+		hintLabel.htmlFor = hintInput.id;
+
+		controls.append(
+			element("div", "field", passwordLabel, passwordInput),
+			element("div", "field", hintLabel, hintInput),
+		);
+
+		let clearPasswordCheckbox = null;
+		if (entry?.protected && !passwordLocked) {
+			clearPasswordCheckbox = element("input");
+			clearPasswordCheckbox.type = "checkbox";
+			clearPasswordCheckbox.id = "album-clear-password";
+			clearPasswordCheckbox.addEventListener("change", () => {
+				passwordInput.disabled = clearPasswordCheckbox.checked;
+				if (clearPasswordCheckbox.checked) passwordInput.value = "";
+				changed();
+			});
 			controls.append(
 				element(
 					"div",
-					"field" +
-						(kind === "textarea" && key === "description" ? " wide" : ""),
-					caption,
-					input,
+					"field wide",
+					element(
+						"label",
+						"toggle",
+						"清除当前访问密码（恢复为公开相册）",
+						clearPasswordCheckbox,
+					),
 				),
 			);
 		}
+
 		const submit = button(creating ? "创建相册" : "保存相册资料", {
 			type: "submit",
 			style: "primary",
@@ -277,6 +381,11 @@ export function galleryManager(
 									.filter(Boolean)
 							: input.value.trim();
 				}
+				if (clearPasswordCheckbox?.checked) {
+					values.password = "";
+				} else if (!passwordInput.disabled && passwordInput.value !== "") {
+					values.password = passwordInput.value;
+				}
 				const generated = inputs.name.value
 					.toLowerCase()
 					.trim()
@@ -303,6 +412,7 @@ export function galleryManager(
 
 	function home() {
 		album = undefined;
+		onAlbumChange?.(null);
 		renderIndex();
 		detail.replaceChildren(
 			element(
@@ -322,6 +432,7 @@ export function galleryManager(
 		clean();
 		displayError();
 		album = undefined;
+		onAlbumChange?.({ creating: true, name: "新建相册" });
 		renderIndex();
 		detail.replaceChildren(metadata());
 		detail.querySelector("input")?.focus();
@@ -568,5 +679,9 @@ export function galleryManager(
 	}
 
 	home();
+	root.resetAlbumView = () => {
+		if (busy || !mayLeave()) return;
+		home();
+	};
 	return root;
 }

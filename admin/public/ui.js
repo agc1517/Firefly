@@ -22,12 +22,64 @@ export function button(label, options = {}) {
 	);
 	node.type = options.type || "button";
 	if (options.icon) node.append(icon(options.icon));
-	node.append(label);
+	if (label !== "") node.append(label);
 	return node;
 }
 
 export function help(text) {
 	return element("p", "help", text);
+}
+
+export function absoluteWebUrl(value) {
+	if (typeof value !== "string") return null;
+	try {
+		const url = new URL(value);
+		if (
+			["http:", "https:"].includes(url.protocol) &&
+			!url.username &&
+			!url.password
+		)
+			return url;
+	} catch {
+		return null;
+	}
+	return null;
+}
+
+export function badge(text, tone = "") {
+	return element("span", `badge${tone ? ` badge-${tone}` : ""}`, text);
+}
+
+export function tabBar(items, currentId, onSelect, label = "栏目视图切换") {
+	const nav = element("nav", "card subnav-tabs");
+	nav.setAttribute("aria-label", label);
+	for (const item of items) {
+		const tab = button(item.title, { icon: item.icon });
+		tab.dataset.tab = item.id;
+		tab.setAttribute("aria-pressed", String(item.id === currentId));
+		if (item.badge) tab.append(badge(item.badge, "subtle"));
+		tab.addEventListener("click", () => {
+			if (item.id !== currentId) onSelect(item.id);
+		});
+		nav.append(tab);
+	}
+	return nav;
+}
+
+export function chooseLocalFile(accept, action, multiple = false) {
+	const input = element("input");
+	input.type = "file";
+	input.accept = accept;
+	input.multiple = multiple;
+	input.addEventListener(
+		"change",
+		() => {
+			if (!input.files?.length) return;
+			void action(multiple ? [...input.files] : input.files[0]);
+		},
+		{ once: true },
+	);
+	input.click();
 }
 
 export function motionPhotoInput() {
@@ -50,7 +102,7 @@ export function uploadMotionPhoto(request, file, album) {
 }
 
 export function cardHeader(title, caption, actions) {
-	const copy = element("div", "", element("h2", "", title));
+	const copy = element("div", "card-head-copy", element("h2", "", title));
 	if (caption) copy.append(element("p", "", caption));
 	const header = element("header", "card-head", copy);
 	if (actions) header.append(actions);

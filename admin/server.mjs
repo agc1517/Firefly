@@ -23,6 +23,7 @@ import {
 	getDocument,
 	getMedia,
 	getMotionPhotoCover,
+	getOverview,
 	getPostTaxonomy,
 	inspectPostProperties,
 	listFiles,
@@ -101,6 +102,10 @@ const staticFiles = new Map([
 	[
 		"/gallery.js",
 		["admin/public/gallery.js", "text/javascript; charset=utf-8"],
+	],
+	[
+		"/media-picker.js",
+		["admin/public/media-picker.js", "text/javascript; charset=utf-8"],
 	],
 	[
 		"/banner.avif",
@@ -214,7 +219,9 @@ async function write(action) {
 		throw new RequestError(409, "后台正在写入或发布，请稍后再试。");
 	writing = true;
 	try {
-		return await action();
+		const result = await action();
+		await publisher.markDirty().catch(console.error);
+		return result;
 	} finally {
 		writing = false;
 	}
@@ -337,6 +344,12 @@ async function serve(request, response) {
 		return json(response, { active: false });
 	}
 
+	if (pathname === "/api/overview" && method === "GET") {
+		return json(
+			response,
+			await getOverview(workspace, await publisher.status()),
+		);
+	}
 	if (pathname === "/api/config-modules" && method === "GET") {
 		return json(response, {
 			categories: configCategories,

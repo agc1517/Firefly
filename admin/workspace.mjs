@@ -59,6 +59,11 @@ const collections = {
 		extensions: [".md"],
 		only: "guestbook.md",
 	},
+	"friends-spec": {
+		dir: "src/content/spec",
+		extensions: [".mdx"],
+		only: "friends.mdx",
+	},
 	footer: {
 		dir: "src/config",
 		extensions: [".html"],
@@ -356,7 +361,7 @@ function mediaUrl(name) {
 	return `/assets/uploads/${name.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-export async function listFiles(root, kind) {
+export async function listFiles(root, kind, { summaries = true } = {}) {
 	const collection = getCollection(kind);
 	const base = await directory(root, collection.dir.split("/"), false);
 	const files = [];
@@ -376,8 +381,20 @@ export async function listFiles(root, kind) {
 				const stat = await info(absolute);
 				if (!stat?.isFile()) continue;
 				let project;
-				if (kind === "projects" && stat.size <= fileLimit) {
-					project = projectDetails(await readText(absolute, stat));
+				let post;
+				let dynamic;
+				if (summaries && stat.size <= fileLimit) {
+					if (kind === "projects") {
+						project = projectDetails(await readText(absolute, stat));
+					} else if (kind === "posts") {
+						post = postSummary(await readText(absolute, stat));
+					} else if (kind === "dynamic") {
+						dynamic = dynamicDetails(
+							await readText(absolute, stat),
+							relative,
+							false,
+						);
+					}
 				}
 				files.push({
 					name: relative,
@@ -388,6 +405,19 @@ export async function listFiles(root, kind) {
 						title: project.title,
 						draft: project.draft,
 						status: project.status,
+					}),
+					...(post && {
+						title: post.title,
+						draft: post.draft,
+						pinned: post.pinned,
+						category: post.category,
+						published: post.published,
+					}),
+					...(dynamic && {
+						excerpt: dynamic.excerpt,
+						pinned: dynamic.pinned,
+						location: dynamic.location,
+						published: dynamic.published,
 					}),
 				});
 			}
@@ -409,7 +439,8 @@ export async function getDocument(root, kind, name) {
 }
 
 function documentResult(kind, name, content) {
-	const readOnly = name.toLowerCase().endsWith(".mdx");
+	const readOnly =
+		name.toLowerCase().endsWith(".mdx") && kind !== "friends-spec";
 	return {
 		name,
 		content,
@@ -417,6 +448,8 @@ function documentResult(kind, name, content) {
 		readOnly,
 		...(kind === "projects" &&
 			!readOnly && { project: projectDetails(content, true) }),
+		...(kind === "dynamic" &&
+			!readOnly && { dynamic: dynamicDetails(content, name, true) }),
 	};
 }
 
@@ -458,6 +491,20 @@ function taxonomyName(value) {
 		/\p{Cc}/u.test(value)
 	)
 		throw new RequestError(400, "名称须为 1–120 个字符，且不能包含控制字符。");
+	return value.trim();
+}
+
+function taxonomyDescription(value) {
+	if (value === undefined || value === null) return "";
+	if (
+		typeof value !== "string" ||
+		value.length > 1000 ||
+		/\p{Cc}/u.test(value.replace(/[\r\n\t]/g, ""))
+	)
+		throw new RequestError(
+			400,
+			"系列简介不能超过 1000 个字符，且不能包含控制字符。",
+		);
 	return value.trim();
 }
 
@@ -801,6 +848,117 @@ function normalizeProject(content, project) {
 	}
 }
 
+function postSummary(content) {
+	try {
+		const { frontmatter } = parseFrontmatter(content);
+		return {
+			title:
+				typeof frontmatter.title === "string" ? frontmatter.title.trim() : "",
+			draft: frontmatter.draft === true,
+			pinned: frontmatter.pinned === true,
+			category:
+				typeof frontmatter.category === "string"
+					? frontmatter.category.trim()
+					: "",
+			published: isPublishedDate(frontmatter.published)
+				? frontmatter.published.toISOString().slice(0, 10)
+				: "",
+		};
+	} catch {
+		return null;
+	}
+}
+
+function plainExcerpt(markdown, max = 56) {
+	const stripped = String(markdown ?? "")
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1 ")
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+		.replace(/```[\s\S]*?```/g, " [代码] ")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/^[#>*\-\d.]+\s+/gm, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	return stripped.length > max ? `${stripped.slice(0, max)}…` : stripped;
+}
+
+function dynamicDetails(content, name, forEditor = false) {
+	try {
+		const parsed = parseFrontmatter(content);
+		if (
+			forEditor &&
+			parsed.rawFrontmatter &&
+			frontmatterOpening.exec(content)?.[1] !== "---"
+		)
+			return null;
+		const details = parsed.frontmatter;
+		const date = isPublishedDate(details.published)
+			? details.published
+			: publishedFromName(name);
+		return {
+			published: date ? date.toISOString() : "",
+			pinned: details.pinned === true,
+			location:
+				typeof details.location === "string" ? details.location.trim() : "",
+			...(!forEditor && { excerpt: plainExcerpt(parsed.content) }),
+		};
+	} catch {
+		return null;
+	}
+}
+
+function applyDynamicProperties(content, changes) {
+	if (!changes || typeof changes !== "object" || Array.isArray(changes))
+		throw new RequestError(400, "说说属性格式无效。");
+	const entries = Object.entries(changes);
+	if (!entries.length) return content;
+	const opening = /^\uFEFF?(?:[ \t\r\n]*\n)?(---|\+\+\+)[ \t]*\r?\n/.exec(
+		content,
+	);
+	const remainder = opening ? content.slice(opening[0].length) : "";
+	const closing = /^---[ \t]*(?:\r?\n|$)/m.exec(remainder);
+	if (opening && (opening[1] !== "---" || !closing))
+		throw new RequestError(400, "请在原文中编辑此说说的文件头。");
+	const yaml = parseYamlDocument(
+		closing ? remainder.slice(0, closing.index) : "",
+		{
+			customTags: ["timestamp"],
+			merge: true,
+		},
+	);
+	if (yaml.errors.length || (yaml.contents && !isMap(yaml.contents)))
+		throw new RequestError(400, "说说属性须为有效的 YAML 字段列表。");
+	for (const [key, value] of entries) {
+		if (key === "published") {
+			const date =
+				typeof value === "string" && value.trim() ? new Date(value) : null;
+			if (!isPublishedDate(date))
+				throw new RequestError(400, "请输入有效的说说发布时间。");
+			const node = yaml.createNode(date);
+			const previous = yaml.get(key, true);
+			node.comment = previous?.comment;
+			node.commentBefore = previous?.commentBefore;
+			yaml.set("published", node);
+		} else if (key === "pinned") {
+			if (typeof value !== "boolean")
+				throw new RequestError(400, "置顶状态需要设为开启或关闭。");
+			if (value) yaml.set("pinned", true);
+			else removeYamlProperty(yaml, "pinned");
+		} else if (key === "location") {
+			if (typeof value !== "string" || value.length > 160)
+				throw new RequestError(400, "地点长度不能超过 160 个字符。");
+			if (value.trim()) yaml.set("location", value.trim());
+			else removeYamlProperty(yaml, "location");
+		} else {
+			throw new RequestError(400, `说说属性 ${key} 无效。`);
+		}
+	}
+	const eol = (opening?.[0] ?? content).includes("\r\n") ? "\r\n" : "\n";
+	const header = yaml.toString({ lineWidth: 0 }).replaceAll("\n", eol);
+	if (closing) return opening[0] + header + remainder.slice(closing.index);
+	const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+	return `${bom}---${eol}${header}---${eol}${eol}${content.slice(bom.length)}`;
+}
+
 function publishedFromName(name) {
 	const match = /^(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})\.md$/i.exec(
 		path.basename(name),
@@ -875,7 +1033,9 @@ function normalizeDynamic(content, previous, name, fallbackDate = new Date()) {
 }
 
 export async function repairDynamicPublished(root, onRepair) {
-	for (const { name } of await listFiles(root, "dynamic")) {
+	for (const { name } of await listFiles(root, "dynamic", {
+		summaries: false,
+	})) {
 		try {
 			const { file, entry } = await managedFile(root, "dynamic", name);
 			if (!entry) continue;
@@ -898,14 +1058,16 @@ export async function saveDocument(
 	root,
 	kind,
 	name,
-	{ content, revision, create, project, postProperties: properties },
+	{ content, revision, create, project, dynamic, postProperties: properties },
 ) {
 	if (
 		kind === "media" ||
 		kind === "audio" ||
 		kind === "album-photo" ||
 		typeof name !== "string" ||
-		(!name.toLowerCase().endsWith(".md") && kind !== "footer")
+		(!name.toLowerCase().endsWith(".md") &&
+			kind !== "footer" &&
+			kind !== "friends-spec")
 	) {
 		throw new RequestError(400, "后台支持编辑 Markdown（.md）文件。");
 	}
@@ -913,8 +1075,10 @@ export async function saveDocument(
 		typeof content !== "string" ||
 		(!content.trim() &&
 			kind !== "footer" &&
+			kind !== "friends-spec" &&
 			kind !== "projects" &&
-			kind !== "posts")
+			kind !== "posts" &&
+			kind !== "dynamic")
 	)
 		throw new RequestError(400, "请填写文件内容。");
 	if (Buffer.byteLength(content) > fileLimit)
@@ -926,7 +1090,11 @@ export async function saveDocument(
 	} else {
 		previous = await verifyRevision(file, entry, revision);
 	}
-	if (kind === "dynamic") content = normalizeDynamic(content, previous, name);
+	if (kind === "dynamic") {
+		if (dynamic !== undefined)
+			content = applyDynamicProperties(content, dynamic);
+		content = normalizeDynamic(content, previous, name);
+	}
 	if (kind === "projects") content = normalizeProject(content, project);
 	let optionsUpdate;
 	if (kind === "posts") {
@@ -986,6 +1154,25 @@ async function readTaxonomyOptions(root) {
 			if (!Object.hasOwn(saved, key)) continue;
 			if (!Array.isArray(saved[key])) throw new Error();
 			saved[key] = [...new Set(saved[key].map(taxonomyName))];
+		}
+		if (Object.hasOwn(saved, "seriesDescriptions")) {
+			if (
+				!saved.seriesDescriptions ||
+				typeof saved.seriesDescriptions !== "object" ||
+				Array.isArray(saved.seriesDescriptions)
+			)
+				throw new Error();
+			const descriptions = new Map();
+			for (const [rawKey, rawVal] of Object.entries(saved.seriesDescriptions)) {
+				const cleanKey = taxonomyName(rawKey);
+				const cleanVal = taxonomyDescription(rawVal);
+				if (cleanVal) descriptions.set(cleanKey, cleanVal);
+			}
+			if (descriptions.size) {
+				saved.seriesDescriptions = Object.fromEntries(descriptions);
+			} else {
+				delete saved.seriesDescriptions;
+			}
 		}
 	} catch {
 		throw new RequestError(
@@ -1066,8 +1253,11 @@ async function readPostTaxonomy(root) {
 			new Map((catalog.saved[key] ?? []).map((name) => [name, []])),
 		]),
 	);
+	for (const name of Object.keys(catalog.saved.seriesDescriptions ?? {})) {
+		if (!entries.series.has(name)) entries.series.set(name, []);
+	}
 	const warnings = [];
-	for (const { name } of await listFiles(root, "posts")) {
+	for (const { name } of await listFiles(root, "posts", { summaries: false })) {
 		try {
 			const { content, revision } = await getDocument(root, "posts", name);
 			const data = postProperties(content);
@@ -1099,11 +1289,12 @@ async function readPostTaxonomy(root) {
 }
 
 export async function getPostTaxonomy(root, optionsOnly) {
-	const { entries, revision, warnings } = await readPostTaxonomy(root);
+	const { entries, saved, revision, warnings } = await readPostTaxonomy(root);
 	const ordered = (key) =>
 		[...entries[key].keys()].sort((a, b) => a.localeCompare(b, "zh-CN"));
 	if (optionsOnly)
 		return Object.fromEntries(taxonomyKeys.map((key) => [key, ordered(key)]));
+	const descriptions = new Map(Object.entries(saved.seriesDescriptions ?? {}));
 	return {
 		revision,
 		warnings,
@@ -1112,6 +1303,9 @@ export async function getPostTaxonomy(root, optionsOnly) {
 				key,
 				ordered(key).map((name) => ({
 					name,
+					...(key === "series" && {
+						description: descriptions.get(name) ?? "",
+					}),
 					articles: entries[key]
 						.get(name)
 						.sort(
@@ -1155,26 +1349,67 @@ function checkTaxonomyReferences(articles, references) {
 
 export async function changePostTaxonomy(
 	root,
-	{ action, key, name, target, revision, references, orders },
+	{
+		action,
+		key,
+		name,
+		names,
+		target,
+		description,
+		revision,
+		references,
+		orders,
+	},
 ) {
 	if (
 		typeof key !== "string" ||
 		!Object.hasOwn(taxonomyLabels, key) ||
-		!["create", "rename", "merge", "remove", "sort"].includes(action)
+		!["create", "rename", "merge", "remove", "sort", "describe"].includes(
+			action,
+		)
 	)
 		throw new RequestError(400, "文章管理操作无效。");
-	if (typeof name !== "string" || !name.trim())
+	if (action === "describe" && key !== "series")
+		throw new RequestError(400, "仅系列支持设置简介。");
+	if (action === "create" && key === "series" && Array.isArray(names))
+		throw new RequestError(400, "系列每次仅支持新建一个。");
+	if (action !== "create" && (typeof name !== "string" || !name.trim()))
 		throw new RequestError(400, "请输入名称。");
-	if (key !== "tags" || action === "create") name = name.trim();
+	if (action !== "create" && key !== "tags") name = name.trim();
+	const cleanDesc =
+		key === "series" && description !== undefined
+			? taxonomyDescription(description)
+			: undefined;
 	const catalog = await readPostTaxonomy(root);
 	const options = catalog.entries[key];
 	const label = taxonomyLabels[key];
-	const articles = options.get(name);
+	const articles = action === "create" ? undefined : options.get(name);
 	if (catalog.revision !== revision)
 		throw new RequestError(409, "选项已有更新，请刷新管理列表后重试。");
+	let createdNames = [];
 	if (action === "create") {
-		name = taxonomyName(name);
-		if (options.has(name)) throw new RequestError(409, `已存在同名${label}。`);
+		const rawList = Array.isArray(names)
+			? names
+			: typeof name === "string" && name.trim()
+				? [name]
+				: [];
+		if (!rawList.length) throw new RequestError(400, "请输入名称。");
+		if (rawList.length > 100)
+			throw new RequestError(400, `单次最多新建 100 个${label}。`);
+		createdNames = [...new Set(rawList.map(taxonomyName))];
+		name = createdNames[0];
+		const duplicates = createdNames.filter((item) => options.has(item));
+		if (duplicates.length) {
+			throw new RequestError(
+				409,
+				duplicates.length === 1
+					? `已存在同名${label}「${duplicates[0]}」。`
+					: `以下${label}已存在：${duplicates.join("、")}。`,
+			);
+		}
+	} else if (action === "describe") {
+		if (!options.has(name))
+			throw new RequestError(409, `此${label}已变更，请刷新管理列表后重试。`);
 	} else {
 		if (!articles)
 			throw new RequestError(409, `此${label}已变更，请刷新管理列表后重试。`);
@@ -1212,7 +1447,7 @@ export async function changePostTaxonomy(
 		for (const item of orders) orderChanges.set(item.name, item.order);
 	}
 	const pending = [];
-	for (const article of articles ?? []) {
+	for (const article of action === "describe" ? [] : (articles ?? [])) {
 		if (action === "sort" && !orderChanges.has(article.name)) continue;
 		const { file, entry } = await managedFile(root, "posts", article.name);
 		const old = await verifyRevision(file, entry, article.revision);
@@ -1264,13 +1499,46 @@ export async function changePostTaxonomy(
 		}
 		if (action !== "sort") {
 			const next = new Set(catalog.saved[key] ?? []);
-			if (action === "create") next.add(name);
-			else next.delete(name);
+			if (action === "create") {
+				for (const item of createdNames) next.add(item);
+			} else if (action === "describe") {
+				next.add(name);
+			} else {
+				next.delete(name);
+			}
 			if (action === "rename" || action === "merge") next.add(target);
-			await saveTaxonomyOptions(root, catalog, {
+			const nextDescriptions = new Map(
+				Object.entries(catalog.saved.seriesDescriptions ?? {}),
+			);
+			if (key === "series") {
+				if (action === "create" || action === "describe") {
+					if (cleanDesc) nextDescriptions.set(name, cleanDesc);
+					else nextDescriptions.delete(name);
+				} else if (action === "rename") {
+					const carried = cleanDesc ?? nextDescriptions.get(name) ?? "";
+					nextDescriptions.delete(name);
+					if (carried) nextDescriptions.set(target, carried);
+					else nextDescriptions.delete(target);
+				} else if (action === "merge") {
+					const carried = nextDescriptions.get(name);
+					nextDescriptions.delete(name);
+					if (!nextDescriptions.has(target) && carried) {
+						nextDescriptions.set(target, carried);
+					}
+				} else if (action === "remove") {
+					nextDescriptions.delete(name);
+				}
+			}
+			const nextSaved = {
 				...catalog.saved,
 				[key]: [...next],
-			});
+			};
+			if (nextDescriptions.size) {
+				nextSaved.seriesDescriptions = Object.fromEntries(nextDescriptions);
+			} else {
+				delete nextSaved.seriesDescriptions;
+			}
+			await saveTaxonomyOptions(root, catalog, nextSaved);
 		}
 	} catch (error) {
 		const failures = [];
@@ -1294,7 +1562,10 @@ export async function changePostTaxonomy(
 			);
 		throw error;
 	}
-	return { updated: applied.length };
+	return {
+		updated: applied.length,
+		...(action === "create" && { created: createdNames.length }),
+	};
 }
 
 const formats = {
@@ -1787,7 +2058,14 @@ export async function saveConfig(root, id, { values, revision }) {
 	return publicConfig(inspectConfig(source, current.file, current.group));
 }
 
-const albumTextFields = ["name", "description", "date", "location", "cover"];
+const albumTextFields = [
+	"name",
+	"description",
+	"date",
+	"location",
+	"cover",
+	"passwordHint",
+];
 
 function checkAlbumId(id) {
 	if (typeof id !== "string" || !isManagedSegment(id) || id === "index")
@@ -1822,11 +2100,12 @@ async function readAlbums(root) {
 			}),
 		);
 		const tags = literalValue(unwrapped(initializer(node, "tags")));
-		const locked = [...albumTextFields, "tags"].filter((field) => {
+		const password = initializer(node, "password");
+		const passwordLiteral = password ? literalValue(unwrapped(password)) : "";
+		const locked = [...albumTextFields, "tags", "password"].filter((field) => {
 			const value = initializer(node, field);
 			return value && literalValue(unwrapped(value)) === undefined;
 		});
-		const password = initializer(node, "password");
 		entries.push({
 			item,
 			node,
@@ -1835,9 +2114,7 @@ async function readAlbums(root) {
 				...values,
 				tags: Array.isArray(tags) ? tags : [],
 				locked,
-				protected: Boolean(
-					password && literalValue(unwrapped(password)) !== "",
-				),
+				protected: Boolean(password && passwordLiteral !== ""),
 			},
 		});
 	}
@@ -1879,6 +2156,8 @@ function albumChanges(values) {
 				value.every((tag) => typeof tag === "string" && tag.length <= 120)
 			)
 				continue;
+		} else if (key === "password") {
+			if (typeof value === "string" && value.length <= 200) continue;
 		} else if (
 			albumTextFields.includes(key) &&
 			typeof value === "string" &&
@@ -1945,7 +2224,11 @@ export async function saveAlbum(
 			throw new RequestError(400, "相册标识请使用小写字母、数字和连字符。");
 		if (current.entries.some(({ data }) => data.id === id))
 			throw new RequestError(409, "相册标识已存在。");
-		const edits = albumChanges(values);
+		const edits = albumChanges(values).filter(
+			([key, value]) =>
+				key === "name" ||
+				(Array.isArray(value) ? value.length > 0 : value !== ""),
+		);
 		if (!values.name) throw new RequestError(400, "请填写相册名称。");
 		next = appendAlbum(source, list, parsed, {
 			id,
@@ -1973,7 +2256,11 @@ export async function saveAlbum(
 			for (const [key, value] of albumChanges(values)) {
 				if (data.locked.includes(key))
 					throw new RequestError(400, "此资料由源码生成。");
-				if (JSON.stringify(value) === JSON.stringify(data[key])) continue;
+				if (
+					key !== "password" &&
+					JSON.stringify(value) === JSON.stringify(data[key])
+				)
+					continue;
 				const property = initializer(node, key);
 				if (property) {
 					const start = property.getStart(parsed);
@@ -1982,7 +2269,12 @@ export async function saveAlbum(
 						end: property.getEnd(),
 						text: serialize(value, source, start),
 					});
-				} else additions.push(`${key}: ${JSON.stringify(value)}`);
+				} else if (
+					value !== "" &&
+					(!Array.isArray(value) || value.length > 0)
+				) {
+					additions.push(`${key}: ${JSON.stringify(value)}`);
+				}
 			}
 			if (additions.length) {
 				const start = node.getStart(parsed) + 1;
@@ -2253,4 +2545,73 @@ export async function uploadAudio(root, name, content) {
 		await Promise.allSettled(created.map((asset) => unlink(asset)));
 		throw error;
 	}
+}
+
+export async function getOverview(root, publish) {
+	const [
+		posts,
+		dynamic,
+		projects,
+		media,
+		albumsCatalog,
+		pagesConfig,
+		friendsConfig,
+		announcement,
+		displayConfig,
+	] = await Promise.all([
+		listFiles(root, "posts").catch(() => []),
+		listFiles(root, "dynamic").catch(() => []),
+		listFiles(root, "projects").catch(() => []),
+		listFiles(root, "media").catch(() => []),
+		getAlbums(root).catch(() => ({ albums: [] })),
+		getConfig(root, "pages").catch(() => ({ fields: [], revision: "" })),
+		getConfig(root, "friends").catch(() => ({ fields: [] })),
+		getConfig(root, "advanced-announcement").catch(() => ({
+			fields: [],
+			revision: "",
+		})),
+		getConfig(root, "advanced-display").catch(() => ({
+			fields: [],
+			revision: "",
+		})),
+	]);
+	const albumPhotoCounts = await Promise.all(
+		albumsCatalog.albums.map((album) =>
+			getAlbumPhotos(root, album.id)
+				.then((items) => items.length)
+				.catch(() => 0),
+		),
+	);
+	const friendsList = friendsConfig.fields[0]?.value;
+	const friends = Array.isArray(friendsList) ? friendsList : [];
+	return {
+		counts: {
+			posts: posts.length,
+			postDrafts: posts.filter((item) => item.draft).length,
+			postPinned: posts.filter((item) => item.pinned).length,
+			dynamic: dynamic.length,
+			projects: projects.length,
+			projectDrafts: projects.filter((item) => item.draft).length,
+			albums: albumsCatalog.albums.length,
+			photos: albumPhotoCounts.reduce((sum, count) => sum + count, 0),
+			media: media.length,
+			friends: friends.length,
+			friendsEnabled: friends.filter((item) => item?.enabled !== false).length,
+		},
+		recentPosts: posts.slice(0, 5),
+		recentDynamic: dynamic.slice(0, 4),
+		pages: {
+			revision: pagesConfig.revision,
+			fields: pagesConfig.fields,
+		},
+		announcement,
+		display: {
+			revision: displayConfig.revision,
+			enableField:
+				displayConfig.fields.find(
+					(item) => item.key === "displaySettingsConfig.enable",
+				) ?? null,
+		},
+		publish,
+	};
 }

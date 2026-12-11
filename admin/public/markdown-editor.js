@@ -1,3 +1,4 @@
+import { openMediaPicker } from "./media-picker.js";
 import {
 	button,
 	element,
@@ -197,7 +198,6 @@ export function markdownEditor({
 		["编号", "1. ", "列表项", "", true],
 		["代码", `${fence}\n`, "代码", `\n${fence}`, "block"],
 		["链接", "[", "链接文字", "](https://example.com)"],
-		["图片地址", "![", "图片说明", "](https://example.com/image.png)"],
 		[
 			"表格",
 			"",
@@ -215,42 +215,130 @@ export function markdownEditor({
 	const image = element("input");
 	image.type = "file";
 	image.accept = ".avif,.gif,.jpeg,.jpg,.png,.webp";
+	image.multiple = true;
 	image.hidden = true;
-	const upload = button("上传图片", { icon: "image" });
+	const pickMedia = button("媒体库插图", { icon: "image" });
+	const upload = button("上传图片", { icon: "plus" });
 	const imageStatus = element("span", "help");
 	imageStatus.setAttribute("role", "status");
-	upload.addEventListener("click", () => image.click());
-	image.addEventListener("change", async () => {
-		const file = image.files[0];
-		image.value = "";
-		if (!file) return;
+
+	const mimeToExt = {
+		"image/png": ".png",
+		"image/jpeg": ".jpg",
+		"image/webp": ".webp",
+		"image/gif": ".gif",
+		"image/avif": ".avif",
+	};
+	function safeUploadFilename(file, index = 0) {
+		const raw = (file.name || "").trim();
+		const generic = !raw || /^image\.(png|jpe?g|webp|gif|avif)$/i.test(raw);
+		if (!generic && /\.(avif|gif|jpe?g|png|webp)$/i.test(raw)) return raw;
+		const ext = mimeToExt[file.type] || ".png";
+		const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+		const suffix = `${crypto.randomUUID().slice(0, 8)}${index ? `-${index + 1}` : ""}`;
+		return `paste-${stamp}-${suffix}${ext}`;
+	}
+
+	async function uploadImageFiles(fileList) {
+		if (upload.disabled) return;
+		const list = [...fileList].filter(
+			(f) =>
+				f.type.startsWith("image/") ||
+				/\.(avif|gif|jpe?g|png|webp)$/i.test(f.name),
+		);
+		if (!list.length) return;
 		upload.disabled = true;
-		imageStatus.textContent = "正在上传…";
+		pickMedia.disabled = true;
 		try {
-			const { url } = await request(
-				`/api/media?${new URLSearchParams({ name: file.name, kind: "media" })}`,
-				{
-					method: "PUT",
-					body: file,
-					headers: { "Content-Type": "application/octet-stream" },
-				},
-			);
-			if (!editor.isConnected) return;
-			insert(
-				"![",
-				file.name.replace(/[[\]]/g, ""),
-				`](${url})`,
-				"block",
-				false,
-			);
-			imageStatus.textContent = "";
+			for (let i = 0; i < list.length; i++) {
+				const file = list[i];
+				if (file.size > 12 * 1024 * 1024) {
+					throw new Error(`${file.name || "图片"} 超过 12 MB。`);
+				}
+				const uploadName = safeUploadFilename(file, i);
+				imageStatus.textContent =
+					list.length > 1
+						? `正在上传 (${i + 1}/${list.length})…`
+						: "正在上传图片…";
+				const { url } = await request(
+					`/api/media?${new URLSearchParams({ name: uploadName, kind: "media" })}`,
+					{
+						method: "PUT",
+						body: file,
+						headers: { "Content-Type": "application/octet-stream" },
+					},
+				);
+				if (!editor.isConnected) return;
+				insert(
+					"![",
+					uploadName.replace(/[[\]]/g, ""),
+					`](${url})`,
+					"block",
+					false,
+				);
+			}
+			imageStatus.textContent =
+				list.length > 1 ? `已插入 ${list.length} 张图片。` : "";
 		} catch (error) {
 			imageStatus.textContent = error.message;
 		} finally {
 			upload.disabled = false;
+			pickMedia.disabled = false;
 		}
+	}
+
+	pickMedia.addEventListener("click", () => {
+		openMediaPicker({
+			request,
+			notify: (msg) => {
+				imageStatus.textContent = msg;
+			},
+			onSelect: (url) => {
+				const alt = decodeURIComponent(url.split("/").at(-1) || "图片").replace(
+					/[[\]]/g,
+					"",
+				);
+				insert("![", alt, `](${url})`, "block", false);
+			},
+		});
 	});
-	toolbar.append(upload, image, imageStatus);
+	upload.addEventListener("click", () => image.click());
+	image.addEventListener("change", () => {
+		const selected = image.files ? [...image.files] : [];
+		image.value = "";
+		if (selected.length) void uploadImageFiles(selected);
+	});
+	if (!readOnly) {
+		source.addEventListener("paste", (event) => {
+			const files = [...(event.clipboardData?.files ?? [])].filter((f) =>
+				f.type.startsWith("image/"),
+			);
+			if (!files.length) return;
+			event.preventDefault();
+			void uploadImageFiles(files);
+		});
+		source.addEventListener("dragover", (event) => {
+			if (event.dataTransfer?.types?.includes("Files")) {
+				event.preventDefault();
+				source.classList.add("is-drop-target");
+			}
+		});
+		source.addEventListener("dragleave", () => {
+			source.classList.remove("is-drop-target");
+		});
+		source.addEventListener("drop", (event) => {
+			source.classList.remove("is-drop-target");
+			const files = [...(event.dataTransfer?.files ?? [])].filter(
+				(f) =>
+					f.type.startsWith("image/") ||
+					/\.(avif|gif|jpe?g|png|webp)$/i.test(f.name),
+			);
+			if (!files.length) return;
+			event.preventDefault();
+			void uploadImageFiles(files);
+		});
+	}
+	toolbar.append(pickMedia, upload, image, imageStatus);
 	if (motionPhotos) {
 		const picker = motionPhotoInput();
 		const live = button("上传实况照片", { icon: "image" });
