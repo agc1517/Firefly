@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -20,6 +21,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -52,6 +54,8 @@ class MainActivity : ComponentActivity() {
         var address: URI? = null
         var browser: WebView? = null
         var failed = false
+        var refreshCacheMode: Int? = null
+        var refreshStarted = false
     }
 
     private val preferences by lazy { getSharedPreferences("server", MODE_PRIVATE) }
@@ -66,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var content: FrameLayout
     private lateinit var adminTab: Button
     private lateinit var blogTab: Button
+    private lateinit var refresh: Button
     private lateinit var settings: Button
     private lateinit var message: LinearLayout
     private lateinit var messageTitle: TextView
@@ -133,18 +138,19 @@ class MainActivity : ComponentActivity() {
         }
         val toolbar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(8), 0)
+            isBaselineAligned = false
+            setPadding(dp(12), dp(4), dp(12), dp(4))
         }
-        adminTab = navigationButton(R.string.admin_tab) { selectPage(admin) }
-        blogTab = navigationButton(R.string.blog_tab, ::showBlog)
-        toolbar.addView(adminTab, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
-        toolbar.addView(blogTab, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply {
-            marginStart = dp(8)
-        })
-        toolbar.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
-        settings = action(R.string.server_settings, ::showSettings)
-        toolbar.addView(settings)
-        root.addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
+        adminTab = toolbarButton(R.string.admin_tab) { selectPage(admin) }
+        blogTab = toolbarButton(R.string.blog_tab, ::showBlog)
+        refresh = toolbarButton(R.string.refresh, ::refreshCurrentPage)
+        settings = toolbarButton(R.string.server_settings, ::showSettings)
+        listOf(adminTab, blogTab, refresh, settings).forEachIndexed { index, button ->
+            toolbar.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                if (index > 0) marginStart = dp(8)
+            })
+        }
+        root.addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         message = LinearLayout(this).apply {
@@ -213,8 +219,14 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
 
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    if (view === page.browser && page.refreshCacheMode != null) page.refreshStarted = true
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (page !== admin || view !== admin.browser || !belongsToSite(url, origin)) return
+                    if (view !== page.browser) return
+                    if (page.refreshStarted) finishRefresh(page)
+                    if (page !== admin || !belongsToSite(url, origin)) return
                     view.evaluateJavascript(REMEMBER_LOGIN_BUTTON, null)
                     if (selectedPage === admin) maybeAutoLogin()
                 }
@@ -263,6 +275,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
             browser.webChromeClient = object : WebChromeClient() {
+                override fun onJsBeforeUnload(
+                    view: WebView, url: String, message: String, result: JsResult
+                ): Boolean {
+                    if (view !== page.browser || page.refreshCacheMode == null) {
+                        return super.onJsBeforeUnload(view, url, message, result)
+                    }
+                    val cancelRefresh = {
+                        finishRefresh(page)
+                        result.cancel()
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(R.string.refresh_title)
+                        .setMessage(R.string.refresh_message)
+                        .setNegativeButton(android.R.string.cancel) { _, _ -> cancelRefresh() }
+                        .setPositiveButton(R.string.refresh) { _, _ -> result.confirm() }
+                        .setOnCancelListener { cancelRefresh() }
+                        .show()
+                    return true
+                }
+
                 override fun onShowFileChooser(
                     view: WebView, callback: ValueCallback<Array<Uri>>, parameters: FileChooserParams
                 ): Boolean {
@@ -663,24 +695,45 @@ class MainActivity : ComponentActivity() {
         } else renderPage()
     }
 
-    private fun loadPage(page: Page, destination: String? = null) {
+    private fun refreshCurrentPage() {
+        val page = selectedPage
+        val current = page.browser?.url?.takeIf { belongsToSite(it, page.address) }
+        loadPage(page, current, forceRefresh = true)
+    }
+
+    private fun loadPage(page: Page, destination: String? = null, forceRefresh: Boolean = false) {
         val address = destination ?: page.address?.toString() ?: return
         if (!belongsToSite(address, page.address)) return
         val browser = page.browser ?: createWebView(page)
+        if (forceRefresh) {
+            if (page.refreshCacheMode != null) return
+            page.refreshCacheMode = browser.settings.cacheMode
+            browser.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        }
         page.failed = false
         renderPage()
         if (browser.url == address) browser.reload() else browser.loadUrl(address)
     }
 
+    private fun finishRefresh(page: Page) {
+        val previousMode = page.refreshCacheMode ?: return
+        page.browser?.settings?.cacheMode = previousMode
+        page.refreshCacheMode = null
+        page.refreshStarted = false
+        if (page === selectedPage) refresh.isEnabled = page.address != null
+    }
+
     private fun markFailed(page: Page) {
+        finishRefresh(page)
         page.failed = true
         if (page === selectedPage) renderPage()
     }
 
     private fun renderPage() {
         val page = selectedPage
-        styleTab(adminTab, page === admin)
-        styleTab(blogTab, page === blog)
+        styleToolbarButton(adminTab, page === admin)
+        styleToolbarButton(blogTab, page === blog)
+        refresh.isEnabled = page.address != null && page.refreshCacheMode == null
         settings.setText(if (page === admin && page.address != null) R.string.admin_settings else page.addressLabel)
         val available = !page.failed && page.browser != null
         admin.browser?.visibility = if (page === admin && available) View.VISIBLE else View.GONE
@@ -712,18 +765,25 @@ class MainActivity : ComponentActivity() {
         setOnClickListener { invoke() }
     }
 
-    private fun navigationButton(label: Int, invoke: () -> Unit) = action(label, invoke).apply {
+    private fun toolbarButton(label: Int, invoke: () -> Unit) = action(label, invoke).apply {
         isAllCaps = false
+        setSingleLine(false)
+        gravity = Gravity.CENTER
         textSize = 15f
+        letterSpacing = 0f
         background = null
-        minWidth = dp(64)
-        setPadding(dp(14), 0, dp(14), 0)
+        minWidth = 0
+        setPadding(dp(4), 0, dp(4), 0)
+        styleToolbarButton(this, selected = false)
     }
 
-    private fun styleTab(button: Button, selected: Boolean) {
+    private fun styleToolbarButton(button: Button, selected: Boolean) {
         if (button.background is RippleDrawable && button.isSelected == selected) return
         button.isSelected = selected
-        button.setTextColor(if (selected) Color.rgb(13, 73, 55) else Color.rgb(49, 75, 66))
+        button.setTextColor(ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(0x66314B42, if (selected) Color.rgb(13, 73, 55) else Color.rgb(49, 75, 66))
+        ))
         val pill = GradientDrawable().apply {
             cornerRadius = dp(12).toFloat()
             setColor(if (selected) Color.rgb(209, 232, 220) else Color.TRANSPARENT)
@@ -762,6 +822,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun destroyWebView(page: Page) {
+        finishRefresh(page)
         if (page === admin) {
             loginRevision++
             signingIn = false

@@ -4,6 +4,9 @@
     <string name="connect">连接</string>
     <string name="admin_tab">后台</string>
     <string name="blog_tab">博客</string>
+    <string name="refresh">刷新</string>
+    <string name="refresh_title">刷新当前页面？</string>
+    <string name="refresh_message">页面有尚未保存的修改，请确认是否刷新。</string>
     <string name="configure_address">设置地址</string>
     <string name="admin_settings">设置</string>
     <string name="server_settings">后台地址</string>
