@@ -23,6 +23,8 @@ type PostData = {
 	passwordHint: string;
 	series: string;
 	seriesOrder?: number;
+	location: string;
+	weather: string;
 	prevTitle: string;
 	prevSlug: string;
 	nextTitle: string;
@@ -33,6 +35,7 @@ type DynamicData = {
 	published: Date;
 	pinned: boolean;
 	location: string;
+	weather: string;
 };
 
 type ProjectLink = {
@@ -81,6 +84,8 @@ const postsCollection: ContentCollection<PostData> = defineCollection({
 		passwordHint: z.string().optional().default(""),
 		series: z.string().optional().default(""),
 		seriesOrder: z.number().optional(),
+		location: z.string().optional().default(""),
+		weather: z.string().optional().default(""),
 
 		/* For internal use */
 		prevTitle: z.string().default(""),
@@ -102,6 +107,7 @@ const dynamicCollection: ContentCollection<DynamicData> = defineCollection({
 		published: z.date(),
 		pinned: z.boolean().optional().default(false),
 		location: z.string().optional().default(""),
+		weather: z.string().optional().default(""),
 	}),
 });
 

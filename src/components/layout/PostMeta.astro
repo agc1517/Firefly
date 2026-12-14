@@ -5,12 +5,15 @@ import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import { formatDateToYYYYMMDD } from "@/utils/date-utils";
 import { getCategoryUrl, getTagUrl } from "@/utils/url-utils";
+import { resolveWeather } from "@/utils/weather";
 
 export interface Props {
 	published: Date;
 	updated?: Date;
 	category?: string;
 	tags?: string[];
+	location?: string;
+	weather?: string;
 	hideUpdateDate?: boolean;
 	hideTagsForMobile?: boolean;
 	isHome?: boolean;
@@ -36,6 +39,8 @@ const {
 	updated,
 	category,
 	tags,
+	location,
+	weather,
 	hideUpdateDate,
 	hideTagsForMobile,
 	isHome,
@@ -59,6 +64,8 @@ const {
 const path = customPath || (id ? `/posts/${id}` : "");
 const visibleTags =
 	typeof maxTags === "number" ? tags?.slice(0, maxTags) : tags;
+const locationText = location?.trim() || "";
+const weatherInfo = resolveWeather(weather);
 ---
 
 <div
@@ -131,6 +138,46 @@ const visibleTags =
             {category || i18n(I18nKey.uncategorized)}
           </a>
         </div>
+      </div>
+    )
+  }
+
+  {
+    locationText && (
+      <div class="flex items-center">
+        <div class="meta-icon">
+          <Icon
+            name="material-symbols:location-on-outline-rounded"
+            class="text-xl"
+          />
+        </div>
+        <span class="text-50 text-sm font-medium">{locationText}</span>
+      </div>
+    )
+  }
+
+  {
+    weatherInfo && (
+      <div class="flex items-center">
+        <div class="meta-icon">
+          <svg
+            width="1em"
+            height="1em"
+            class="text-xl"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            {weatherInfo.paths.map((d) => (
+              <path d={d} />
+            ))}
+          </svg>
+        </div>
+        <span class="text-50 text-sm font-medium">{weatherInfo.label}</span>
       </div>
     )
   }

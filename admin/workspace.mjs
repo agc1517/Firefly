@@ -412,11 +412,14 @@ export async function listFiles(root, kind, { summaries = true } = {}) {
 						pinned: post.pinned,
 						category: post.category,
 						published: post.published,
+						location: post.location,
+						weather: post.weather,
 					}),
 					...(dynamic && {
 						excerpt: dynamic.excerpt,
 						pinned: dynamic.pinned,
 						location: dynamic.location,
+						weather: dynamic.weather,
 						published: dynamic.published,
 					}),
 				});
@@ -469,6 +472,8 @@ const postStrings = [
 	"image",
 	"category",
 	"series",
+	"location",
+	"weather",
 	"lang",
 	"slug",
 	"author",
@@ -582,6 +587,16 @@ function editPostProperties(content, changes) {
 		if (postStrings.includes(key) && typeof value === "string") {
 			if (key === "title" && !value.trim())
 				throw new RequestError(400, "请输入文章标题。");
+			if (["location", "weather"].includes(key)) {
+				if (value.length > 160 || /\p{Cc}/u.test(value))
+					throw new RequestError(400, "地点或天气格式无效。");
+				if (!value.trim()) {
+					removeYamlProperty(yaml, key);
+					continue;
+				}
+				yaml.set(key, value.trim());
+				continue;
+			}
 			yaml.set(
 				key,
 				["series", "category"].includes(key) && value
@@ -863,6 +878,14 @@ function postSummary(content) {
 			published: isPublishedDate(frontmatter.published)
 				? frontmatter.published.toISOString().slice(0, 10)
 				: "",
+			location:
+				typeof frontmatter.location === "string"
+					? frontmatter.location.trim()
+					: "",
+			weather:
+				typeof frontmatter.weather === "string"
+					? frontmatter.weather.trim()
+					: "",
 		};
 	} catch {
 		return null;
@@ -899,6 +922,8 @@ function dynamicDetails(content, name, forEditor = false) {
 			pinned: details.pinned === true,
 			location:
 				typeof details.location === "string" ? details.location.trim() : "",
+			weather:
+				typeof details.weather === "string" ? details.weather.trim() : "",
 			...(!forEditor && { excerpt: plainExcerpt(parsed.content) }),
 		};
 	} catch {
@@ -944,10 +969,23 @@ function applyDynamicProperties(content, changes) {
 			if (value) yaml.set("pinned", true);
 			else removeYamlProperty(yaml, "pinned");
 		} else if (key === "location") {
-			if (typeof value !== "string" || value.length > 160)
+			if (
+				typeof value !== "string" ||
+				value.length > 160 ||
+				/\p{Cc}/u.test(value)
+			)
 				throw new RequestError(400, "地点长度不能超过 160 个字符。");
 			if (value.trim()) yaml.set("location", value.trim());
 			else removeYamlProperty(yaml, "location");
+		} else if (key === "weather") {
+			if (
+				typeof value !== "string" ||
+				value.length > 80 ||
+				/\p{Cc}/u.test(value)
+			)
+				throw new RequestError(400, "天气标识长度不能超过 80 个字符。");
+			if (value.trim()) yaml.set("weather", value.trim());
+			else removeYamlProperty(yaml, "weather");
 		} else {
 			throw new RequestError(400, `说说属性 ${key} 无效。`);
 		}
@@ -2063,9 +2101,27 @@ const albumTextFields = [
 	"description",
 	"date",
 	"location",
+	"weather",
 	"cover",
 	"passwordHint",
 ];
+
+export async function getSavedLocations(root) {
+	const seen = new Set();
+	const push = (val) => {
+		const text = typeof val === "string" ? val.trim() : "";
+		if (text && seen.size < 24) seen.add(text);
+	};
+	const [dynamics, posts, albumsData] = await Promise.all([
+		listFiles(root, "dynamic").catch(() => []),
+		listFiles(root, "posts").catch(() => []),
+		getAlbums(root).catch(() => ({ albums: [] })),
+	]);
+	for (const item of dynamics) push(item.location);
+	for (const item of posts) push(item.location);
+	for (const item of albumsData.albums ?? []) push(item.location);
+	return [...seen];
+}
 
 function checkAlbumId(id) {
 	if (typeof id !== "string" || !isManagedSegment(id) || id === "index")

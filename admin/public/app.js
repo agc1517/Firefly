@@ -1,5 +1,10 @@
 import { readDraft, removeDraft, storeDraft } from "./drafts.js";
 import { galleryManager } from "./gallery.js";
+import {
+	createLocationControl,
+	createWeatherControl,
+	resolveWeather,
+} from "./location-weather.js";
 import { markdownEditor } from "./markdown-editor.js";
 import { createImageFieldControl } from "./media-picker.js";
 import { postPropertiesEditor } from "./post-properties.js";
@@ -3200,6 +3205,7 @@ function createText(kind) {
 				published: new Date().toISOString(),
 				pinned: false,
 				location: "",
+				weather: "",
 			},
 		};
 	}
@@ -3247,15 +3253,28 @@ function dynamicForm(data, create) {
 	const timeLabel = element("label", "", "发布时间");
 	timeLabel.htmlFor = timeInput.id;
 
+	const weatherInput = element("input");
+	weatherInput.id = "dynamic-weather";
+	weatherInput.value = data.weather ?? "";
+	weatherInput.addEventListener("input", changed);
+	const weatherControl = createWeatherControl(weatherInput);
+	const weatherLabel = element("label", "", "发布天气");
+	weatherLabel.htmlFor = weatherControl.triggerId;
+
 	const locInput = element("input");
 	locInput.type = "text";
 	locInput.id = "dynamic-location";
 	locInput.maxLength = 160;
-	locInput.placeholder = "例如：上海 · 晴（可留空）";
+	locInput.placeholder = "可手动输入，或点击右侧定位 / 选择";
 	locInput.value = data.location ?? "";
 	locInput.addEventListener("input", changed);
 	const locLabel = element("label", "", "发布地点");
 	locLabel.htmlFor = locInput.id;
+	const locControl = createLocationControl(locInput, {
+		request,
+		notify: announce,
+		onWeatherDetected: (w) => weatherControl.setValue(w),
+	});
 
 	const pinInput = element("input");
 	pinInput.type = "checkbox";
@@ -3267,14 +3286,16 @@ function dynamicForm(data, create) {
 
 	grid.append(
 		element("div", "field", timeLabel, timeInput),
-		element("div", "field", locLabel, locInput),
 		element("div", "field", pinLabel),
+		element("div", "field", locLabel, locControl.node),
+		element("div", "field", weatherLabel, weatherControl.node),
 	);
 	base.append(grid);
 
 	const snapshot = () => ({
 		published: timeInput.value ? new Date(timeInput.value).toISOString() : "",
 		location: locInput.value.trim(),
+		weather: weatherInput.value.trim(),
 		pinned: pinInput.checked,
 	});
 	const initial = snapshot();
@@ -3641,8 +3662,12 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 			if (file.draft) metaRow.append(badge("草稿", "warning"));
 			if (isPost && file.category)
 				metaRow.append(badge(file.category, "subtle"));
-			if (isDynamic && file.location)
+			if ((isPost || isDynamic) && file.location)
 				metaRow.append(badge(file.location, "subtle"));
+			if ((isPost || isDynamic) && file.weather) {
+				const resolvedW = resolveWeather(file.weather);
+				if (resolvedW) metaRow.append(badge(resolvedW.label, "subtle"));
+			}
 			if (isProject && file.status) {
 				const statusLabel = Object.hasOwn(projectStatuses, file.status)
 					? projectStatuses[file.status]

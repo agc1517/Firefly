@@ -301,6 +301,8 @@ const seriesData = await getSeriesPosts(entry);
                 updated={entry.data.updated}
                 category={entry.data.category || undefined}
                 tags={entry.data.tags}
+                location={entry.data.location}
+                weather={entry.data.weather}
                 id={entry.id}
               />
             </div>
@@ -389,6 +391,8 @@ const seriesData = await getSeriesPosts(entry);
               updated={entry.data.updated}
               tags={entry.data.tags}
               category={entry.data.category || undefined}
+              location={entry.data.location}
+              weather={entry.data.weather}
               id={entry.id}
             />
             {

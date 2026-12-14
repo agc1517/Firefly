@@ -5,6 +5,7 @@ import "@/styles/motion-photo.css";
 import { formatTimezoneOffset } from "@/utils/date-utils";
 import { fetchMemos } from "@/utils/memos-adapter";
 import { motionPhotoVideo } from "@/utils/motion-photo.mjs";
+import { resolveWeather } from "@/utils/weather";
 import { registerDynamicGallery } from "./dynamic-gallery";
 import { registerDynamicInlineComments } from "./dynamic-inline-comments";
 
@@ -22,6 +23,7 @@ type DynamicData = {
 	searchText: string;
 	pinned?: boolean;
 	location?: string;
+	weather?: string;
 };
 
 interface MemosConfig {
@@ -197,6 +199,41 @@ function createItem(entry: DynamicData) {
 			location.removeAttribute("hidden");
 		} else {
 			location.setAttribute("hidden", "");
+		}
+	}
+
+	const weather = root.querySelector<HTMLElement>("[data-dynamic-weather]");
+	if (weather) {
+		const weatherInfo = resolveWeather(entry.weather);
+		const iconSlot = weather.querySelector<HTMLElement>(
+			"[data-dynamic-weather-icon]",
+		);
+		const textSlot = weather.querySelector<HTMLElement>(
+			"[data-dynamic-weather-text]",
+		);
+		if (weatherInfo) {
+			if (iconSlot) {
+				const svgNs = "http://www.w3.org/2000/svg";
+				const svg = document.createElementNS(svgNs, "svg");
+				svg.setAttribute("viewBox", "0 0 24 24");
+				svg.setAttribute("fill", "none");
+				svg.setAttribute("stroke", "currentColor");
+				svg.setAttribute("stroke-width", "1.9");
+				svg.setAttribute("stroke-linecap", "round");
+				svg.setAttribute("stroke-linejoin", "round");
+				for (const d of weatherInfo.paths) {
+					const path = document.createElementNS(svgNs, "path");
+					path.setAttribute("d", d);
+					svg.append(path);
+				}
+				iconSlot.replaceChildren(svg);
+			}
+			if (textSlot) textSlot.textContent = weatherInfo.label;
+			weather.title = weatherInfo.label;
+			weather.removeAttribute("hidden");
+		} else {
+			iconSlot?.replaceChildren();
+			weather.setAttribute("hidden", "");
 		}
 	}
 

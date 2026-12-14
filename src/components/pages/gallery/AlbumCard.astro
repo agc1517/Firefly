@@ -5,6 +5,7 @@ import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import { getLqipProps } from "@/utils/lqip-utils";
 import { url } from "@/utils/url-utils";
+import { resolveWeather } from "@/utils/weather";
 
 interface Props {
 	id: string;
@@ -13,6 +14,7 @@ interface Props {
 	description?: string;
 	date?: string;
 	location?: string;
+	weather?: string;
 	tags?: string[];
 	photoCount: number;
 	encrypted?: boolean;
@@ -25,10 +27,13 @@ const {
 	description,
 	date,
 	location,
+	weather,
 	tags,
 	photoCount,
 	encrypted,
 } = Astro.props;
+
+const weatherInfo = resolveWeather(weather);
 
 const detailUrl = url(`/gallery/${id}/`);
 
@@ -141,12 +146,31 @@ const coverClass = gridCoverFullWidth
       </p>
     )}
 
-    <!-- 底部：地点（左）+ 查看详情（右） -->
-    <div class="mt-auto pt-4 flex items-center gap-2">
+    <!-- 底部：地点与天气（左）+ 查看详情（右） -->
+    <div class="mt-auto pt-4 flex items-center gap-2.5">
       {location && (
         <span class="album-card-location flex items-center gap-1 min-w-0 text-50 text-sm font-medium">
           <Icon name="material-symbols:location-on-outline-rounded" class="text-base shrink-0" />
           <span class="truncate">{location}</span>
+        </span>
+      )}
+      {weatherInfo && (
+        <span class="album-card-weather flex items-center gap-1 shrink-0 text-50 text-sm font-medium">
+          <svg
+            class="w-4 h-4 shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            {weatherInfo.paths.map((d) => (
+              <path d={d} />
+            ))}
+          </svg>
+          <span>{weatherInfo.label}</span>
         </span>
       )}
       <a

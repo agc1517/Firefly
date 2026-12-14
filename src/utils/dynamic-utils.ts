@@ -1,4 +1,5 @@
 import type { CollectionEntry } from "astro:content";
+import { resolveWeather } from "@/utils/weather";
 
 export const sortDynamics = (
 	entries: CollectionEntry<"dynamic">[],
@@ -25,8 +26,17 @@ export const dynamicPlainText = (entry: CollectionEntry<"dynamic">): string =>
 		.replace(/\s+/g, " ")
 		.trim();
 
-export const dynamicSearchText = (entry: CollectionEntry<"dynamic">): string =>
-	[dynamicPlainText(entry), entry.data.location]
+export const dynamicSearchText = (
+	entry: CollectionEntry<"dynamic">,
+): string => {
+	const weatherLabel = resolveWeather(entry.data.weather)?.label ?? "";
+	return [
+		dynamicPlainText(entry),
+		entry.data.location,
+		entry.data.weather,
+		weatherLabel,
+	]
 		.filter(Boolean)
 		.join(" ")
 		.toLocaleLowerCase();
+};

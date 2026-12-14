@@ -1,3 +1,7 @@
+import {
+	createLocationControl,
+	createWeatherControl,
+} from "./location-weather.js";
 import { createImageFieldControl, previewSrc } from "./media-picker.js";
 import {
 	absoluteWebUrl,
@@ -17,6 +21,7 @@ const fields = [
 	["description", "相册简介", "textarea"],
 	["date", "拍摄日期", "date"],
 	["location", "拍摄地点", "text"],
+	["weather", "拍摄天气", "text"],
 	["tags", "标签（每行一个）", "textarea"],
 	["cover", "自定义封面地址", "text"],
 ];
@@ -230,6 +235,7 @@ export function galleryManager(
 		const controls = element("div", "card-body fields");
 		const initialValues = {};
 		const inputs = {};
+		let albumWeatherControl = null;
 		const definitions = creating
 			? [
 					fields[0],
@@ -258,10 +264,20 @@ export function galleryManager(
 			input.addEventListener("input", changed);
 			const wide =
 				(kind === "textarea" && key === "description") || key === "cover";
-			const controlNode =
-				key === "cover"
-					? createImageFieldControl(input, { request, notify }).node
-					: input;
+			let controlNode = input;
+			if (key === "cover") {
+				controlNode = createImageFieldControl(input, { request, notify }).node;
+			} else if (key === "location") {
+				controlNode = createLocationControl(input, {
+					request,
+					notify,
+					onWeatherDetected: (w) => albumWeatherControl?.setValue(w),
+				}).node;
+			} else if (key === "weather") {
+				albumWeatherControl = createWeatherControl(input);
+				controlNode = albumWeatherControl.node;
+				caption.htmlFor = albumWeatherControl.triggerId;
+			}
 			controls.append(
 				element("div", `field${wide ? " wide" : ""}`, caption, controlNode),
 			);

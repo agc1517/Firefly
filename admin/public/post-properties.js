@@ -1,3 +1,7 @@
+import {
+	createLocationControl,
+	createWeatherControl,
+} from "./location-weather.js";
 import { splitDocument } from "./markdown-editor.js";
 import { createImageFieldControl } from "./media-picker.js";
 import { button, element, help } from "./ui.js";
@@ -273,6 +277,48 @@ export function postPropertiesEditor(
 			coverCaption,
 			createImageFieldControl(coverInput, { request, notify }).node,
 		);
+
+		const weatherInput = element("input");
+		weatherInput.id = "post-weather";
+		weatherInput.value = Object.hasOwn(edits, "weather")
+			? (edits["weather"] ?? "")
+			: (values.weather ?? "");
+		weatherInput.addEventListener("input", () =>
+			update("weather", weatherInput.value),
+		);
+		const weatherControl = createWeatherControl(weatherInput);
+		const weatherCaption = element("label", "", "天气（可选）");
+		weatherCaption.htmlFor = weatherControl.triggerId;
+		const weatherField = element(
+			"div",
+			"field",
+			weatherCaption,
+			weatherControl.node,
+		);
+
+		const locationInput = element("input");
+		locationInput.type = "text";
+		locationInput.id = "post-location";
+		locationInput.maxLength = 160;
+		locationInput.value = Object.hasOwn(edits, "location")
+			? (edits["location"] ?? "")
+			: (values.location ?? "");
+		locationInput.addEventListener("input", () =>
+			update("location", locationInput.value),
+		);
+		const locationCaption = element("label", "", "写作地点（可选）");
+		locationCaption.htmlFor = locationInput.id;
+		const locationField = element(
+			"div",
+			"field",
+			locationCaption,
+			createLocationControl(locationInput, {
+				request,
+				notify,
+				onWeatherDetected: (w) => weatherControl.setValue(w),
+			}).node,
+		);
+
 		for (const input of [
 			["lang", "文章语言", "text"],
 			["author", "作者", "text"],
@@ -286,6 +332,8 @@ export function postPropertiesEditor(
 			advanced.append(inputFor(input));
 		structured.replaceChildren(
 			...inputs.map(inputFor),
+			locationField,
+			weatherField,
 			coverField,
 			pickers[1],
 			pickers[0],

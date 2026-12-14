@@ -25,6 +25,7 @@ import {
 	getMotionPhotoCover,
 	getOverview,
 	getPostTaxonomy,
+	getSavedLocations,
 	inspectPostProperties,
 	listFiles,
 	RequestError,
@@ -74,6 +75,19 @@ const sessionLength = 8 * 60 * 60;
 const sessions = new Map();
 let loginFailures = { count: 0, until: 0 };
 let writing = false;
+const locationService = new URL(
+	process.env.FIREFLY_NOMINATIM_URL || "https://nominatim.openstreetmap.org/",
+);
+if (
+	locationService.protocol !== "https:" ||
+	locationService.username ||
+	locationService.password
+)
+	throw new Error(
+		"FIREFLY_NOMINATIM_URL must be an HTTPS URL without credentials",
+	);
+const locationCache = new Map();
+let nextLocationRequest = 0;
 const publisher = await createPublisher(
 	workspace,
 	path.resolve(
@@ -106,6 +120,10 @@ const staticFiles = new Map([
 	[
 		"/media-picker.js",
 		["admin/public/media-picker.js", "text/javascript; charset=utf-8"],
+	],
+	[
+		"/location-weather.js",
+		["admin/public/location-weather.js", "text/javascript; charset=utf-8"],
 	],
 	[
 		"/banner.avif",
@@ -212,6 +230,187 @@ async function body(request, limit, media = false) {
 	} catch {
 		throw new RequestError(400, "请求格式无效。");
 	}
+}
+
+function mapWmoWeatherCode(code, isDay = 1) {
+	if (!Number.isFinite(code)) return "";
+	if (code === 0) return isDay === 0 ? "clear-night" : "sunny";
+	if (code === 1 || code === 2)
+		return isDay === 0 ? "clear-night" : "partly-cloudy";
+	if (code === 3) return "cloudy";
+	if (code === 45 || code === 48) return "fog";
+	if ((code >= 51 && code <= 63) || code === 80 || code === 81)
+		return "light-rain";
+	if (code === 65 || code === 66 || code === 67 || code === 82)
+		return "heavy-rain";
+	if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+	if (code >= 95) return "thunderstorm";
+	return "partly-cloudy";
+}
+
+async function fetchCurrentWeather(lat, lon) {
+	try {
+		const endpoint = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=weather_code,temperature_2m,is_day`;
+		const res = await fetch(endpoint, {
+			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(3800),
+		});
+		if (!res.ok) return null;
+		const payload = await res.json();
+		const current = payload?.current;
+		if (!current) return null;
+		const weather = mapWmoWeatherCode(
+			current.weather_code,
+			current.is_day ?? 1,
+		);
+		const temperature = Number.isFinite(current.temperature_2m)
+			? Math.round(current.temperature_2m)
+			: null;
+		return weather ? { weather, temperature } : null;
+	} catch {
+		return null;
+	}
+}
+
+async function geocode(route, params) {
+	const endpoint = new URL(locationService);
+	endpoint.pathname = `${endpoint.pathname.replace(/\/$/, "")}/${route}`;
+	endpoint.search = new URLSearchParams({
+		format: "jsonv2",
+		addressdetails: "1",
+		"accept-language": "zh-CN",
+		...params,
+	});
+	const key = endpoint.href;
+	const now = Date.now();
+	const cached = locationCache.get(key);
+	if (cached?.expires > now) return cached.result;
+	if (now < nextLocationRequest)
+		throw new RequestError(429, "地点查询过快，请稍后重试。");
+	nextLocationRequest = now + 1000;
+	if (locationCache.size >= 128 && !locationCache.has(key))
+		locationCache.delete(locationCache.keys().next().value);
+	const result = fetch(endpoint, {
+		headers: {
+			Accept: "application/json",
+			"User-Agent": "FireflyBlogAdmin/1.0 (LocationPicker)",
+		},
+		signal: AbortSignal.timeout(5000),
+	})
+		.then((response) => {
+			if (!response.ok) throw new Error("Location service unavailable");
+			return response.json();
+		})
+		.catch(() => {
+			locationCache.delete(key);
+			throw new RequestError(502, "在线地点查询暂时不可用，可直接手动输入。");
+		});
+	locationCache.set(key, { expires: now + 10 * 60_000, result });
+	return result;
+}
+
+function cleanPlacePart(value) {
+	return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+
+function buildPlaceCandidates(address = {}, fallbackDisplay = "") {
+	const province = cleanPlacePart(address.state || address.province);
+	const city = cleanPlacePart(
+		address.city || address.town || address.municipality || address.county,
+	);
+	const district = cleanPlacePart(
+		address.city_district ||
+			address.district ||
+			address.borough ||
+			address.suburb,
+	);
+	const spot = cleanPlacePart(
+		address.Name ||
+			address.amenity ||
+			address.tourism ||
+			address.neighbourhood ||
+			address.quarter ||
+			address.road,
+	);
+	const candidates = [];
+	const push = (text) => {
+		const clean = cleanPlacePart(text);
+		if (clean && clean.length <= 120 && !candidates.includes(clean)) {
+			candidates.push(clean);
+		}
+	};
+	if (city && district && city !== district) push(`${city} · ${district}`);
+	if (city) push(city);
+	if (province && city && province !== city) push(`${province} · ${city}`);
+	if (city && district && spot && spot !== district)
+		push(`${city} · ${district} · ${spot}`);
+	else if (city && spot && spot !== city) push(`${city} · ${spot}`);
+	if (province && !city) push(province);
+	if (!candidates.length && fallbackDisplay) {
+		const short = fallbackDisplay
+			.split(/[,，]/)
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.slice(0, 2)
+			.join(" · ");
+		push(short);
+	}
+	return candidates;
+}
+
+async function lookupLocation(root, searchParams) {
+	if (searchParams.get("history") === "1") {
+		return { history: await getSavedLocations(root) };
+	}
+	const query = searchParams.get("q")?.trim();
+	if (query) {
+		if (query.length > 120)
+			throw new RequestError(400, "搜索关键词不能超过 120 个字符。");
+		const items = await geocode("search", { limit: "6", q: query });
+		const results = [];
+		const seen = new Set();
+		for (const item of Array.isArray(items) ? items : []) {
+			const cands = buildPlaceCandidates(
+				{ ...item.address, Name: item.name },
+				item.display_name,
+			);
+			const primary = cands[0] || cleanPlacePart(item.name);
+			if (!primary || seen.has(primary)) continue;
+			seen.add(primary);
+			results.push({
+				label: primary,
+				detail: cleanPlacePart(item.display_name),
+			});
+		}
+		return { results };
+	}
+
+	const rawLat = searchParams.get("lat")?.trim();
+	const rawLon = searchParams.get("lon")?.trim();
+	const lat = Number(rawLat);
+	const lon = Number(rawLon);
+	if (
+		!rawLat ||
+		!rawLon ||
+		!Number.isFinite(lat) ||
+		!Number.isFinite(lon) ||
+		lat < -90 ||
+		lat > 90 ||
+		lon < -180 ||
+		lon > 180
+	) {
+		throw new RequestError(400, "定位坐标参数无效。");
+	}
+	const coords = { lat: lat.toFixed(2), lon: lon.toFixed(2) };
+	const [geo, weatherInfo] = await Promise.all([
+		geocode("reverse", { ...coords, zoom: "10" }).catch(() => null),
+		fetchCurrentWeather(coords.lat, coords.lon),
+	]);
+	const candidates = geo ? buildPlaceCandidates(geo.address) : [];
+	return {
+		candidates,
+		...(weatherInfo && { weatherInfo }),
+	};
 }
 
 async function write(action) {
@@ -349,6 +548,9 @@ async function serve(request, response) {
 			response,
 			await getOverview(workspace, await publisher.status()),
 		);
+	}
+	if (pathname === "/api/location-lookup" && method === "GET") {
+		return json(response, await lookupLocation(workspace, target.searchParams));
 	}
 	if (pathname === "/api/config-modules" && method === "GET") {
 		return json(response, {
@@ -510,7 +712,7 @@ const server = createServer(
 		response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
 		response.setHeader(
 			"Content-Security-Policy",
-			"default-src 'self'; img-src 'self' https:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+			"default-src 'self'; connect-src 'self' https://ipwho.is; img-src 'self' https:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 		);
 		serve(request, response).catch((error) => {
 			if (error instanceof RequestError) {

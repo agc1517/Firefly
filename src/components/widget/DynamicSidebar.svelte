@@ -10,6 +10,7 @@ import { formatDynamicDate } from "@/utils/date-utils";
 import { fetchWithDedup } from "@/utils/fetch-dedup";
 import { fetchMemos } from "@/utils/memos-adapter";
 import { url } from "@/utils/url-utils";
+import { resolveWeather } from "@/utils/weather";
 
 interface DynamicEntry {
 	id: string;
@@ -18,6 +19,8 @@ interface DynamicEntry {
 	images?: Array<{ alt: string; src: string; title?: string }>;
 	searchText?: string;
 	pinned?: boolean;
+	location?: string;
+	weather?: string;
 }
 
 interface MemosConfig {
@@ -105,6 +108,8 @@ function formatDate(timestamp: number): string {
 		{#each entries as entry (entry.id)}
 			{@const text = getPlainText(entry.html)}
 			{@const hasImage = (entry.images?.length ?? 0) > 0}
+			{@const locationText = entry.location?.trim() || ""}
+			{@const weatherInfo = resolveWeather(entry.weather)}
 			<a
 				href={url(`/dynamic/#dynamic-${entry.id}`)}
 				class="group flex min-w-0 min-h-16 items-center gap-3 rounded-lg p-2
@@ -140,6 +145,29 @@ function formatDate(timestamp: number): string {
 					<p class="m-0 line-clamp-3 text-sm leading-[1.35rem]">
 						{text}
 					</p>
+					{#if locationText || weatherInfo}
+						<div class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-neutral-400 dark:text-neutral-500">
+							{#if locationText}
+								<span class="inline-flex min-w-0 items-center gap-0.5">
+									<svg class="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M12 21s6.5-5.6 6.5-11a6.5 6.5 0 1 0-13 0c0 5.4 6.5 11 6.5 11Z" />
+										<circle cx="12" cy="10" r="2.3" />
+									</svg>
+									<span class="truncate">{locationText}</span>
+								</span>
+							{/if}
+							{#if weatherInfo}
+								<span class="inline-flex shrink-0 items-center gap-0.5">
+									<svg class="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										{#each weatherInfo.paths as d}
+											<path {d} />
+										{/each}
+									</svg>
+									<span>{weatherInfo.label}</span>
+								</span>
+							{/if}
+						</div>
+					{/if}
 				</div>
 			</a>
 		{/each}

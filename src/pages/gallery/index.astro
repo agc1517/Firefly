@@ -94,6 +94,7 @@ const allTags = [...new Set(albums.flatMap((a) => a.tags || []))].sort();
               description={album.description}
               date={album.date}
               location={album.location}
+              weather={album.weather}
               tags={album.tags}
               photoCount={album.photoCount}
               encrypted={!!album.password}
@@ -167,6 +168,7 @@ const allTags = [...new Set(albums.flatMap((a) => a.tags || []))].sort();
             const name = (cardEl.querySelector(".album-card-title")?.textContent || "").toLowerCase();
             const desc = (cardEl.querySelector(".album-card-desc")?.textContent || "").toLowerCase();
             const location = (cardEl.querySelector(".album-card-location")?.textContent || "").toLowerCase();
+            const weather = (cardEl.querySelector(".album-card-weather")?.textContent || "").toLowerCase();
 
             const tagMatch =
               this.selectedTag === "all" ||
@@ -176,6 +178,7 @@ const allTags = [...new Set(albums.flatMap((a) => a.tags || []))].sort();
               name.includes(query) ||
               desc.includes(query) ||
               location.includes(query) ||
+              weather.includes(query) ||
               tags.some((t) => t.toLowerCase().includes(query));
 
             if (tagMatch && searchMatch) {
