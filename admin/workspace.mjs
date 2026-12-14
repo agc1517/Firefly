@@ -401,10 +401,14 @@ export async function listFiles(root, kind, { summaries = true } = {}) {
 					size: stat.size,
 					modified: stat.mtime.toISOString(),
 					...(kind === "media" && { url: mediaUrl(relative) }),
+					...(kind === "audio" && {
+						url: `/assets/music/${relative.split("/").map(encodeURIComponent).join("/")}`,
+					}),
 					...(project && {
 						title: project.title,
 						draft: project.draft,
 						status: project.status,
+						image: project.image,
 					}),
 					...(post && {
 						title: post.title,
@@ -414,6 +418,8 @@ export async function listFiles(root, kind, { summaries = true } = {}) {
 						published: post.published,
 						location: post.location,
 						weather: post.weather,
+						image: post.image,
+						tags: post.tags,
 					}),
 					...(dynamic && {
 						excerpt: dynamic.excerpt,
@@ -886,6 +892,14 @@ function postSummary(content) {
 				typeof frontmatter.weather === "string"
 					? frontmatter.weather.trim()
 					: "",
+			image:
+				typeof frontmatter.image === "string" ? frontmatter.image.trim() : "",
+			tags: Array.isArray(frontmatter.tags)
+				? frontmatter.tags
+						.filter((tag) => typeof tag === "string" && tag.trim())
+						.map((tag) => tag.trim())
+						.slice(0, 4)
+				: [],
 		};
 	} catch {
 		return null;
@@ -1659,11 +1673,11 @@ export async function getMedia(root, name, kind = "media") {
 }
 
 export async function deleteFile(root, kind, name, revision) {
-	if (getCollection(kind).only || kind === "audio")
+	if (getCollection(kind).only)
 		throw new RequestError(403, "此文件需保留在项目目录中。");
 	const { file, entry } = await managedFile(root, kind, name);
 	if (!entry) throw new RequestError(404, "找不到这个文件。");
-	if (kind !== "media" && kind !== "album-photo") {
+	if (kind !== "media" && kind !== "album-photo" && kind !== "audio") {
 		await verifyRevision(file, entry, revision);
 	}
 	await unlink(file);

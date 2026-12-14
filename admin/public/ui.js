@@ -21,6 +21,8 @@ export function button(label, options = {}) {
 		`button${options.style ? ` ${options.style}` : ""}`,
 	);
 	node.type = options.type || "button";
+	if (options.title) node.title = options.title;
+	if (options.ariaLabel) node.setAttribute("aria-label", options.ariaLabel);
 	if (options.icon) node.append(icon(options.icon));
 	if (label !== "") node.append(label);
 	return node;
@@ -107,4 +109,62 @@ export function cardHeader(title, caption, actions) {
 	const header = element("header", "card-head", copy);
 	if (actions) header.append(actions);
 	return header;
+}
+
+export function confirmDialog(
+	message,
+	{
+		title = "请确认操作",
+		confirmLabel = "确认",
+		cancelLabel = "取消",
+		danger = false,
+	} = {},
+) {
+	return new Promise((resolve) => {
+		const dialog = element(
+			"dialog",
+			"photo-dialog taxonomy-dialog confirm-dialog",
+		);
+		dialog.setAttribute("aria-label", title);
+		const cancelBtn = button(cancelLabel);
+		const confirmBtn = button(confirmLabel, {
+			style: danger ? "danger" : "primary",
+			icon: danger ? "trash" : "check",
+		});
+		let settled = false;
+		function finish(result) {
+			if (settled) return;
+			settled = true;
+			if (dialog.open) dialog.close();
+			dialog.remove();
+			resolve(result);
+		}
+		cancelBtn.addEventListener("click", () => finish(false));
+		confirmBtn.addEventListener("click", () => finish(true));
+		dialog.addEventListener("cancel", (event) => {
+			event.preventDefault();
+			finish(false);
+		});
+		dialog.addEventListener("close", () => finish(false));
+		dialog.addEventListener("click", (event) => {
+			if (event.target === dialog) finish(false);
+		});
+		dialog.append(
+			element("div", "media-picker-head", element("h3", "", title)),
+			element(
+				"div",
+				"taxonomy-dialog-form",
+				element("p", "confirm-dialog-message", message),
+				element(
+					"div",
+					"actions taxonomy-dialog-actions",
+					cancelBtn,
+					confirmBtn,
+				),
+			),
+		);
+		document.body.append(dialog);
+		dialog.showModal();
+		(danger ? cancelBtn : confirmBtn).focus();
+	});
 }

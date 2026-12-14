@@ -1,5 +1,12 @@
 import { taxonomyLabels } from "./post-properties.js";
-import { badge, button, cardHeader, element, help } from "./ui.js";
+import {
+	badge,
+	button,
+	cardHeader,
+	confirmDialog,
+	element,
+	help,
+} from "./ui.js";
 
 function formField(labelText, control, id) {
 	control.id = id;
@@ -410,9 +417,13 @@ export function postTaxonomyManager(
 			if (
 				nameChanged &&
 				option.articles.length &&
-				!window.confirm(
+				!(await confirmDialog(
 					`将「${option.name}」改名为「${nextName}」，并同步更新关联的 ${option.articles.length} 篇文章？`,
-				)
+					{
+						title: `重命名${label}`,
+						confirmLabel: "改名并同步",
+					},
+				))
 			) {
 				return;
 			}
@@ -539,11 +550,18 @@ export function postTaxonomyManager(
 		const removeBtn = button(articles.length ? "解除关联并删除" : "删除", {
 			style: "danger",
 		});
-		removeBtn.addEventListener("click", () => {
+		removeBtn.addEventListener("click", async () => {
 			const promptText = articles.length
 				? `移除下方 ${articles.length} 篇文章中的「${name}」${isSeries ? "及对应篇序" : ""}，并删除这个${label}？`
 				: `确认删除${label}「${name}」？`;
-			if (!window.confirm(promptText)) return;
+			if (
+				!(await confirmDialog(promptText, {
+					title: `删除${label}`,
+					confirmLabel: articles.length ? "解除关联并删除" : "确认删除",
+					danger: true,
+				}))
+			)
+				return;
 			void runInline(() =>
 				executeTaxonomyMutation(
 					{

@@ -6,7 +6,7 @@ import {
 	resolveWeather,
 } from "./location-weather.js";
 import { markdownEditor } from "./markdown-editor.js";
-import { createImageFieldControl } from "./media-picker.js";
+import { createImageFieldControl, previewSrc } from "./media-picker.js";
 import { postPropertiesEditor } from "./post-properties.js";
 import { postTaxonomyManager } from "./post-taxonomy.js";
 import {
@@ -15,6 +15,7 @@ import {
 	button,
 	cardHeader,
 	chooseLocalFile,
+	confirmDialog,
 	element,
 	help,
 	icon,
@@ -72,11 +73,11 @@ const routes = {
 		description: "一站式管理友情链接、书签导航、关于与留言板、打赏和追番收藏。",
 		defaultTab: "friends",
 		tabs: [
-			{ id: "friends", title: "友情链接" },
-			{ id: "booknav", title: "书签导航" },
-			{ id: "spec", title: "关于与留言板" },
-			{ id: "sponsor", title: "打赏赞助" },
-			{ id: "collections", title: "追番与收藏" },
+			{ id: "friends", title: "友情链接", icon: "users" },
+			{ id: "booknav", title: "书签导航", icon: "link" },
+			{ id: "spec", title: "关于与留言板", icon: "article" },
+			{ id: "sponsor", title: "打赏赞助", icon: "heart" },
+			{ id: "collections", title: "追番与收藏", icon: "sparkle" },
 		],
 	},
 	media: {
@@ -94,12 +95,12 @@ const routes = {
 			"配置站点与博主资料、主题字体、横幅壁纸、导航侧栏及评论统计集成。",
 		defaultTab: "site",
 		tabs: [
-			{ id: "site", title: "站点与作者" },
-			{ id: "theme", title: "主题与字体" },
-			{ id: "wallpaper", title: "横幅与壁纸" },
-			{ id: "navigation", title: "导航与页脚" },
-			{ id: "sidebar", title: "侧栏与公告" },
-			{ id: "integrations", title: "评论 · 统计 · 特效" },
+			{ id: "site", title: "站点与作者", icon: "users" },
+			{ id: "theme", title: "主题与字体", icon: "palette" },
+			{ id: "wallpaper", title: "横幅与壁纸", icon: "image" },
+			{ id: "navigation", title: "导航与页脚", icon: "pages" },
+			{ id: "sidebar", title: "侧栏与公告", icon: "layout" },
+			{ id: "integrations", title: "评论 · 统计 · 特效", icon: "sparkle" },
 		],
 	},
 	publish: {
@@ -119,6 +120,13 @@ const projectStatuses = {
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 	dateStyle: "medium",
 	timeStyle: "short",
+});
+
+// Dynamic timestamps are authored as face-value wall-clock times stored in UTC (see src/utils/date-utils.ts).
+const dynamicDateFormat = new Intl.DateTimeFormat("zh-CN", {
+	dateStyle: "medium",
+	timeStyle: "short",
+	timeZone: "UTC",
 });
 
 const state = {
@@ -142,6 +150,9 @@ let publishQuery = 0;
 let noticeTimer;
 let draftTimer;
 let documentCheckpoint;
+let onDocumentDirty;
+let suppressHashEvent = false;
+let lastSyncedHash = "";
 const dirtyCards = new Map();
 
 const batchSaveBar = byId("batch-save-bar");
@@ -200,9 +211,18 @@ async function saveAllDirtyCards() {
 }
 
 batchSaveAllBtn?.addEventListener("click", () => void saveAllDirtyCards());
-batchDiscardBtn?.addEventListener("click", () => {
+batchDiscardBtn?.addEventListener("click", async () => {
 	if (!dirtyCards.size) return;
-	if (!window.confirm(`确定放弃当前页面 ${dirtyCards.size} 处未保存的修改？`))
+	if (
+		!(await confirmDialog(
+			`确定放弃当前页面 ${dirtyCards.size} 处未保存的配置修改并恢复原值？`,
+			{
+				title: "放弃未保存修改",
+				confirmLabel: "放弃修改",
+				danger: true,
+			},
+		))
+	)
 		return;
 	const entries = [...dirtyCards.values()];
 	dirtyCards.clear();
@@ -234,6 +254,8 @@ function setPendingPublish(pending) {
 	state.pendingPublish = pending;
 	const dot = byId("publish-dirty-dot");
 	if (dot) dot.hidden = !pending;
+	const label = byId("publish-btn-label");
+	if (label) label.textContent = pending ? "发布站点 · 待更新" : "发布站点";
 }
 
 function markSaved(message, { clearDocDirty = true } = {}) {
@@ -244,6 +266,7 @@ function markSaved(message, { clearDocDirty = true } = {}) {
 
 function changed() {
 	state.dirty = true;
+	onDocumentDirty?.();
 	if (documentCheckpoint) {
 		clearTimeout(draftTimer);
 		draftTimer = setTimeout(checkpointDraft, 300);
@@ -256,10 +279,15 @@ function checkpointDraft() {
 	documentCheckpoint?.();
 }
 
-function mayLeave() {
+async function confirmLeave() {
 	if (!hasUnsavedChanges()) return true;
 	checkpointDraft();
-	return window.confirm("有尚未保存到服务器的修改，确定离开？");
+	return confirmDialog("当前页面有尚未保存到服务器的修改，确定离开？", {
+		title: "存在未保存的修改",
+		confirmLabel: "离开此页",
+		cancelLabel: "继续编辑",
+		danger: true,
+	});
 }
 
 function setTheme(value) {
@@ -515,7 +543,7 @@ function renderBreadcrumb(extra = []) {
 							state.document &&
 							["posts", "dynamic", "projects"].includes(state.page)
 						) {
-							closeDocument();
+							void closeDocument();
 						} else {
 							void navigate(state.page, defaultTab, true);
 						}
@@ -528,7 +556,7 @@ function renderBreadcrumb(extra = []) {
 				onClick: extra.length
 					? () => {
 							if (state.document && ["posts", "dynamic"].includes(state.page)) {
-								closeDocument();
+								void closeDocument();
 							} else {
 								void navigate(state.page, activeTab.id, true);
 							}
@@ -572,14 +600,91 @@ function renderBreadcrumb(extra = []) {
 }
 
 /* --------------------------------------------------------------------------
-   Router & Top-Level Navigation
+   Router, URL Hash Sync & Top-Level Navigation
    -------------------------------------------------------------------------- */
+function buildRouteHash() {
+	const base = `#/${state.page}${state.tab ? `/${state.tab}` : ""}`;
+	const params = new URLSearchParams();
+	if (
+		state.document &&
+		!state.document.create &&
+		state.document.name &&
+		["posts", "dynamic", "projects"].includes(state.page)
+	) {
+		params.set("file", state.document.name);
+	}
+	if (state.subTab) params.set("sub", state.subTab);
+	const query = params.toString();
+	return query ? `${base}?${query}` : base;
+}
+
+function syncRouteHash(replace = false) {
+	if (!state.loaded) return;
+	const nextHash = buildRouteHash();
+	lastSyncedHash = nextHash;
+	if (window.location.hash === nextHash) return;
+	if (replace) {
+		history.replaceState(null, "", nextHash);
+	} else {
+		suppressHashEvent = true;
+		window.location.hash = nextHash;
+		queueMicrotask(() => {
+			suppressHashEvent = false;
+		});
+	}
+}
+
+function parseRouteHash(rawHash = window.location.hash) {
+	const clean = String(rawHash || "").replace(/^#\/?/, "");
+	if (!clean) return null;
+	const [pathPart, queryPart = ""] = clean.split("?");
+	const [rawPage = "", rawTab = ""] = pathPart.split("/");
+	let page = "";
+	let tab = "";
+	try {
+		page = decodeURIComponent(rawPage);
+		tab = decodeURIComponent(rawTab);
+	} catch {
+		return null;
+	}
+	if (!page || !Object.hasOwn(routes, page)) return null;
+	const params = new URLSearchParams(queryPart);
+	return {
+		page,
+		tab,
+		openFile: params.get("file") || "",
+		subTab: params.get("sub") || "",
+	};
+}
+
+function highlightMatchingSettingField(keyword) {
+	const q = String(keyword || "")
+		.trim()
+		.toLowerCase();
+	if (!q) return;
+	const candidates = [
+		...view.querySelectorAll("[data-field]"),
+		...view.querySelectorAll(".card"),
+	];
+	const target = candidates.find((el) =>
+		(el.dataset.field || el.querySelector("h2, h3")?.textContent || "")
+			.toLowerCase()
+			.includes(q),
+	);
+	if (!target) return;
+	target.classList.remove("is-highlighted-field");
+	void target.offsetWidth;
+	target.classList.add("is-highlighted-field");
+	target.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
 async function navigate(destination, tab = "", focus = false, options = {}) {
 	const page = Object.hasOwn(routes, destination) ? destination : "overview";
-	if (!mayLeave()) return;
+	if (!options.skipConfirm && !(await confirmLeave())) return false;
 	closeMobileMore();
 	clearTimeout(publishTimer);
 	documentCheckpoint = undefined;
+	onDocumentDirty = undefined;
 	state.dirty = false;
 	clearDirtyCards();
 	state.page = page;
@@ -597,6 +702,9 @@ async function navigate(destination, tab = "", focus = false, options = {}) {
 		if (page === "publish") localStorage.setItem(androidPublishPage, "1");
 		else localStorage.removeItem(androidPublishPage);
 	}
+
+	const hero = document.querySelector(".hero");
+	if (hero) hero.dataset.compact = String(page !== "overview");
 
 	const generation = ++state.generation;
 	inlineFeedback();
@@ -654,7 +762,15 @@ async function navigate(destination, tab = "", focus = false, options = {}) {
 			await refreshPublish(generation);
 		}
 	});
+	if (generation === state.generation) {
+		if (!options.fromHash) syncRouteHash(Boolean(options.replaceHash));
+		else lastSyncedHash = window.location.hash;
+		if (options.highlightQuery) {
+			highlightMatchingSettingField(options.highlightQuery);
+		}
+	}
 	updateBackToTop();
+	return true;
 }
 
 function mountTabbedView(page, ...nodes) {
@@ -1117,7 +1233,7 @@ function arrayEditor(field, id, onChanged = changed) {
 				onChanged();
 				down.focus();
 			});
-			remove.addEventListener("click", () => {
+			remove.addEventListener("click", async () => {
 				const currentVal = control.read();
 				const itemLabel = record
 					? String(recordTitle(currentVal))
@@ -1127,7 +1243,14 @@ function arrayEditor(field, id, onChanged = changed) {
 							Array.isArray(v) ? v.length > 0 : Boolean(v),
 						)
 					: Boolean(itemLabel);
-				if (hasData && !window.confirm(`确定移除「${itemLabel || "此项"}」？`))
+				if (
+					hasData &&
+					!(await confirmDialog(`确定移除「${itemLabel || "此项"}」？`, {
+						title: "移除列表项",
+						confirmLabel: "移除",
+						danger: true,
+					}))
+				)
 					return;
 				rows.delete(row);
 				row.remove();
@@ -1188,15 +1311,113 @@ function recordEditor(field, onChanged = changed) {
 	const label = friends ? "友链" : "曲目";
 	let count = 0;
 
-	function add(value) {
+	const searchInput = element("input");
+	searchInput.type = "search";
+	searchInput.placeholder = friends
+		? "搜索友链名称、链接或简介…"
+		: "搜索曲名、艺术家或路径…";
+	searchInput.setAttribute("aria-label", `筛选${label}`);
+	const toggleAllBtn = button("全部展开");
+	let allExpanded = false;
+	const toolbar = element("div", "record-toolbar", searchInput, toggleAllBtn);
+
+	function syncToolbar() {
+		toolbar.hidden = rows.size <= 3;
+		const cards = [...list.children].filter((el) => !el.hidden);
+		allExpanded = cards.length > 0 && cards.every((el) => el.open);
+		toggleAllBtn.textContent = allExpanded ? "全部收起" : "全部展开";
+	}
+
+	toggleAllBtn.addEventListener("click", () => {
+		const nextOpen = !allExpanded;
+		for (const card of list.children) {
+			if (!card.hidden) card.open = nextOpen;
+		}
+		syncToolbar();
+	});
+
+	function filterList() {
+		const q = searchInput.value.trim().toLowerCase();
+		let visibleCount = 0;
+		for (const [card, entry] of rows) {
+			if (!q) {
+				card.hidden = false;
+				visibleCount++;
+				continue;
+			}
+			const text = entry.searchText().toLowerCase();
+			const match = text.includes(q);
+			card.hidden = !match;
+			if (match) visibleCount++;
+		}
+		filterEmpty.hidden = !q || visibleCount > 0;
+		syncToolbar();
+	}
+	searchInput.addEventListener("input", filterList);
+
+	function add(value, fresh = false) {
 		count++;
 		const inputs = new Map();
-		const legend = element(
-			"legend",
-			"",
-			value[friends ? "title" : "name"] || `新${label}`,
+		const card = element("details", "record-card");
+		card.open = fresh;
+		card.addEventListener(
+			"invalid",
+			() => {
+				card.open = true;
+			},
+			true,
 		);
-		const row = element("fieldset", "record", legend);
+		card.addEventListener("toggle", syncToolbar);
+
+		const avatarWrap = element(
+			"span",
+			"record-avatar",
+			icon(friends ? "users" : "music"),
+		);
+		const avatarImg = element("img");
+		avatarImg.alt = "";
+		avatarImg.loading = "lazy";
+		avatarImg.hidden = true;
+		avatarImg.addEventListener("load", () => {
+			avatarImg.hidden = false;
+			avatarWrap.classList.add("has-image");
+		});
+		avatarImg.addEventListener("error", () => {
+			avatarImg.hidden = true;
+			avatarWrap.classList.remove("has-image");
+		});
+		avatarWrap.append(avatarImg);
+
+		const titleStrong = element("strong", "");
+		const statusPill = element("span", "");
+		const subSmall = element("small", "record-summary-sub");
+
+		const up = button("上移");
+		const down = button("下移");
+		const remove = button("移除", { style: "danger", icon: "trash" });
+		up.disabled = down.disabled = remove.disabled = field.readOnly;
+		const stopSummaryToggle = (event) => event.stopPropagation();
+
+		const summaryActions = element("div", "actions", up, down, remove);
+		summaryActions.addEventListener("click", stopSummaryToggle);
+
+		const summary = element(
+			"summary",
+			"",
+			element(
+				"div",
+				"record-summary-main",
+				avatarWrap,
+				element(
+					"div",
+					"record-summary-copy",
+					element("div", "record-summary-title", titleStrong, statusPill),
+					subSmall,
+				),
+			),
+			summaryActions,
+		);
+
 		const grid = element("div", "fields");
 		for (const [key, text, kind = "text", required = false] of recordFields[
 			field.kind
@@ -1221,11 +1442,6 @@ function recordEditor(field, onChanged = changed) {
 				input.value =
 					kind === "lines" ? (value[key] || []).join("\n") : (value[key] ?? "");
 			}
-			if ((friends && key === "title") || (!friends && key === "name")) {
-				input.addEventListener("input", () => {
-					legend.textContent = input.value.trim() || `新${label}`;
-				});
-			}
 			const caption = element("label", kind === "toggle" ? "toggle" : "", text);
 			caption.htmlFor = input.id;
 			if (kind === "toggle") {
@@ -1239,59 +1455,127 @@ function recordEditor(field, onChanged = changed) {
 			} else {
 				slot.append(caption, input);
 			}
-			input.addEventListener("input", onChanged);
 			inputs.set(key, { input, kind });
 			grid.append(slot);
 		}
-		const up = button("上移");
-		const down = button("下移");
-		const remove = button(`移除${label}`, { style: "danger" });
-		up.disabled = down.disabled = remove.disabled = field.readOnly;
+
+		function syncSummary() {
+			const primaryName =
+				inputs.get(friends ? "title" : "name")?.input.value.trim() ||
+				`新${label}`;
+			titleStrong.textContent = primaryName;
+			const imgRaw =
+				inputs.get(friends ? "imgurl" : "cover")?.input.value.trim() || "";
+			const resolvedSrc = previewSrc(imgRaw);
+			if (!resolvedSrc) {
+				avatarImg.hidden = true;
+				avatarImg.removeAttribute("src");
+				avatarWrap.classList.remove("has-image");
+			} else if (avatarImg.getAttribute("src") !== resolvedSrc) {
+				avatarImg.src = resolvedSrc;
+			}
+			if (friends) {
+				const enabled = Boolean(inputs.get("enabled")?.input.checked);
+				const weight = inputs.get("weight")?.input.value;
+				statusPill.replaceChildren(
+					badge(enabled ? "启用中" : "已停用", enabled ? "accent" : "subtle"),
+					...(weight && weight !== "0"
+						? [badge(`权重 ${weight}`, "subtle")]
+						: []),
+				);
+				const urlText = inputs.get("siteurl")?.input.value.trim() || "";
+				const descText = inputs.get("desc")?.input.value.trim() || "";
+				subSmall.textContent =
+					[urlText, descText].filter(Boolean).join(" · ") ||
+					"点击展开填写友链资料";
+			} else {
+				const artistText = inputs.get("artist")?.input.value.trim() || "";
+				const urlText = inputs.get("url")?.input.value.trim() || "";
+				statusPill.replaceChildren(
+					...(artistText ? [badge(artistText, "subtle")] : []),
+				);
+				subSmall.textContent = urlText || "点击展开填写音频地址与封面";
+			}
+		}
+
+		for (const { input } of inputs.values()) {
+			input.addEventListener("input", () => {
+				syncSummary();
+				onChanged();
+			});
+			input.addEventListener("change", syncSummary);
+		}
+		syncSummary();
+
 		up.addEventListener("click", () => {
-			if (!row.previousElementSibling) return;
-			list.insertBefore(row, row.previousElementSibling);
+			if (!card.previousElementSibling) return;
+			list.insertBefore(card, card.previousElementSibling);
 			onChanged();
 			up.focus();
 		});
 		down.addEventListener("click", () => {
-			if (!row.nextElementSibling) return;
-			list.insertBefore(row.nextElementSibling, row);
+			if (!card.nextElementSibling) return;
+			list.insertBefore(card.nextElementSibling, card);
 			onChanged();
 			down.focus();
 		});
-		remove.addEventListener("click", () => {
-			const nameText = legend.textContent.trim();
+		remove.addEventListener("click", async () => {
+			const nameText = titleStrong.textContent.trim();
 			if (
 				nameText &&
 				nameText !== `新${label}` &&
-				!window.confirm(`确定移除${label}「${nameText}」？`)
+				!(await confirmDialog(`确定移除${label}「${nameText}」？`, {
+					title: `移除${label}`,
+					confirmLabel: "确认移除",
+					danger: true,
+				}))
 			)
 				return;
-			rows.delete(row);
-			row.remove();
+			rows.delete(card);
+			card.remove();
 			onChanged();
 			empty.hidden = rows.size > 0;
+			filterList();
 		});
-		row.append(
-			grid,
-			element("div", "record-actions actions", up, down, remove),
-		);
-		rows.set(row, { original: value, inputs });
-		list.append(row);
+
+		card.append(summary, element("div", "record-card-body", grid));
+		rows.set(card, {
+			original: value,
+			inputs,
+			searchText: () =>
+				Array.from(inputs.values(), ({ input, kind }) =>
+					kind === "toggle" ? "" : input.value,
+				).join(" "),
+		});
+		list.append(card);
+		syncToolbar();
 	}
 
 	const empty = help(`这里还没有${label}。`);
-	for (const item of field.value ?? []) add(item);
+	const filterEmpty = help(`没有匹配的${label}。`);
+	filterEmpty.hidden = true;
+	for (const item of field.value ?? []) add(item, false);
 	empty.hidden = rows.size > 0;
+	syncToolbar();
 	const addButton = button(`新增${label}`, { icon: "plus" });
 	addButton.disabled = field.readOnly;
 	addButton.addEventListener("click", () => {
-		add(friends ? { enabled: true, weight: 0 } : {});
+		if (searchInput.value) {
+			searchInput.value = "";
+			filterList();
+		}
+		add(friends ? { enabled: true, weight: 0 } : {}, true);
 		onChanged();
 		empty.hidden = true;
 		list.lastElementChild.querySelector("input")?.focus();
 	});
-	container.append(list, empty, element("div", "actions", addButton));
+	container.append(
+		toolbar,
+		list,
+		empty,
+		filterEmpty,
+		element("div", "actions", addButton),
+	);
 	return {
 		container,
 		read: () =>
@@ -2316,7 +2600,9 @@ async function renderPostsRoute(generation, options = {}) {
 	if (options.startNew) {
 		state.document = createText("posts");
 	} else if (options.openFile) {
-		state.document = await request(fileApi("posts", options.openFile));
+		state.document = await request(fileApi("posts", options.openFile)).catch(
+			() => null,
+		);
 		if (generation !== state.generation) return;
 	}
 	renderDocuments();
@@ -2350,6 +2636,11 @@ async function renderDynamicRoute(generation, options = {}) {
 	state.files = files;
 	if (options.startNew) {
 		state.document = createText("dynamic");
+	} else if (options.openFile) {
+		state.document = await request(fileApi("dynamic", options.openFile)).catch(
+			() => null,
+		);
+		if (generation !== state.generation) return;
 	}
 	renderDocuments(undefined, pagesState);
 }
@@ -2357,13 +2648,21 @@ async function renderDynamicRoute(generation, options = {}) {
 /* --------------------------------------------------------------------------
    4. Projects Route (projects)
    -------------------------------------------------------------------------- */
-async function renderProjectsRoute(generation) {
+async function renderProjectsRoute(generation, options = {}) {
 	const [files, pagesState] = await Promise.all([
 		request("/api/files?kind=projects"),
 		request("/api/config/pages").catch(() => null),
 	]);
 	if (generation !== state.generation) return;
 	state.files = files;
+	if (options.startNew) {
+		state.document = createText("projects");
+	} else if (options.openFile) {
+		state.document = await request(fileApi("projects", options.openFile)).catch(
+			() => null,
+		);
+		if (generation !== state.generation) return;
+	}
 	renderDocuments(undefined, pagesState);
 }
 
@@ -2382,7 +2681,7 @@ async function renderGalleryRoute(generation) {
 	const manager = galleryManager(albums, {
 		request,
 		changed,
-		mayLeave,
+		mayLeave: confirmLeave,
 		dirty: () => state.dirty,
 		clean: () => {
 			state.dirty = false;
@@ -2535,13 +2834,12 @@ async function renderPagesRoute(generation) {
 
 		const switcher = element(
 			"div",
-			"actions",
+			"md-modes",
 			...["about", "guestbook"].map((id) => {
 				const btn = button(
 					id === "about" ? "关于页 (about.md)" : "留言板 (guestbook.md)",
 				);
 				btn.setAttribute("aria-pressed", String(id === activeSpec));
-				if (id === activeSpec) btn.classList.add("primary");
 				btn.addEventListener("click", () => {
 					if (id === activeSpec) return;
 					void navigate("pages", "spec", true, { subTab: id });
@@ -2549,6 +2847,8 @@ async function renderPagesRoute(generation) {
 				return btn;
 			}),
 		);
+		switcher.setAttribute("role", "group");
+		switcher.setAttribute("aria-label", "页面文件切换");
 		const guestbookToggle =
 			activeSpec === "guestbook"
 				? createPageToggleControl(pagesState, "guestbook", "留言板页面")
@@ -2675,21 +2975,105 @@ async function renderPagesRoute(generation) {
    -------------------------------------------------------------------------- */
 async function renderMediaRoute(generation) {
 	if (state.tab === "music") {
-		const [musicSettings, localPlaylist] = await Promise.all([
-			request("/api/config/advanced-music"),
-			request("/api/config/localmusic"),
-		]);
+		const [musicSettings, localPlaylist, initialAudioFiles] = await Promise.all(
+			[
+				request("/api/config/advanced-music"),
+				request("/api/config/localmusic"),
+				request("/api/files?kind=audio").catch(() => []),
+			],
+		);
 		if (generation !== state.generation) return;
 
+		let currentPlaylistData = localPlaylist;
+		let audioFiles = initialAudioFiles;
 		let playlistSlot;
+		const audioFilesDetails = element("details", "card post-properties");
+		const audioSummaryTitle = element("summary", "");
+		const audioFilesBody = element("div", "card-body audio-file-list");
+		audioFilesDetails.append(audioSummaryTitle, audioFilesBody);
+
+		function renderAudioFilesManager() {
+			const usedUrls = new Set(
+				(currentPlaylistData.fields?.[0]?.value ?? [])
+					.map((item) => item?.url)
+					.filter(Boolean),
+			);
+			const unusedCount = audioFiles.filter(
+				(f) => f.url && !usedUrls.has(f.url),
+			).length;
+			audioSummaryTitle.textContent = `服务器已上传音频文件（共 ${audioFiles.length} 个${unusedCount ? ` · ${unusedCount} 个未在歌单引用` : ""}）`;
+			audioFilesDetails.hidden = audioFiles.length === 0;
+			audioFilesBody.replaceChildren(
+				...audioFiles.map((file) => {
+					const inUse = Boolean(file.url && usedUrls.has(file.url));
+					const copyBtn = button("复制路径", { icon: "copy" });
+					copyBtn.addEventListener("click", () => {
+						const pathText = file.url || `/assets/music/${file.name}`;
+						void navigator.clipboard.writeText(pathText).then(
+							() => announce("已复制音频路径。"),
+							() => announce(pathText),
+						);
+					});
+					const delBtn = button("删除文件", {
+						style: "danger",
+						icon: "trash",
+					});
+					delBtn.addEventListener("click", async () => {
+						const warn = inUse
+							? `音频「${file.name}」当前仍在本地歌单中使用，删除后会导致播放失效。确认永久删除？`
+							: `确认从服务器永久删除未引用的音频文件「${file.name}」？`;
+						if (
+							!(await confirmDialog(warn, {
+								title: "删除本地音频文件",
+								confirmLabel: "永久删除",
+								danger: true,
+							}))
+						)
+							return;
+						await withFeedback(async () => {
+							await request(fileApi("audio", file.name), {
+								method: "DELETE",
+								json: {},
+							});
+							audioFiles = await request("/api/files?kind=audio").catch(
+								() => [],
+							);
+							renderAudioFilesManager();
+							markSaved("音频文件已删除。");
+						}, delBtn);
+					});
+					return element(
+						"div",
+						"audio-file-row",
+						element(
+							"div",
+							"audio-file-meta",
+							element("strong", "", file.name),
+							badge(
+								inUse ? "歌单使用中" : "未引用",
+								inUse ? "accent" : "warning",
+							),
+							...(file.size
+								? [element("small", "help", formatBytes(file.size))]
+								: []),
+						),
+						element("div", "actions", copyBtn, delBtn),
+					);
+				}),
+			);
+		}
+		renderAudioFilesManager();
+
 		const uploadBtn = button("上传本地音频", {
 			icon: "plus",
 			style: "primary",
 		});
 		uploadBtn.disabled = localPlaylist.fields[0]?.readOnly;
 		uploadBtn.addEventListener("click", () => {
-			if (state.dirty) {
-				inlineFeedback("请先保存当前未提交的歌单或播放器修改，再上传新音频。");
+			if (hasUnsavedChanges()) {
+				inlineFeedback(
+					"请先点击底部保存或放弃当前未提交的歌单/播放器修改，再上传新音频。",
+				);
 				return;
 			}
 			chooseLocalFile(".mp3,.wav,.ogg,.m4a,.flac", (file) =>
@@ -2702,10 +3086,17 @@ async function renderMediaRoute(generation) {
 						headers: { "Content-Type": "application/octet-stream" },
 					});
 					if (generation !== state.generation) return;
+					currentPlaylistData = updated;
 					playlistSlot.updateOptions(updated);
-					const freshSettings = await request("/api/config/advanced-music");
-					if (generation === state.generation)
+					const [freshSettings, freshAudioFiles] = await Promise.all([
+						request("/api/config/advanced-music"),
+						request("/api/files?kind=audio").catch(() => audioFiles),
+					]);
+					if (generation === state.generation) {
 						settingsSlot.updateOptions(freshSettings);
+						audioFiles = freshAudioFiles;
+						renderAudioFilesManager();
+					}
 					markSaved("音频已上传并自动解析元数据加入本地歌单。");
 				}, uploadBtn),
 			);
@@ -2720,8 +3111,11 @@ async function renderMediaRoute(generation) {
 				const freshLocal = await request("/api/config/localmusic").catch(
 					() => null,
 				);
-				if (freshLocal && generation === state.generation)
+				if (freshLocal && generation === state.generation) {
+					currentPlaylistData = freshLocal;
 					playlistSlot.updateOptions(freshLocal);
+					renderAudioFilesManager();
+				}
 			},
 		});
 
@@ -2731,7 +3125,9 @@ async function renderMediaRoute(generation) {
 				"上传 MP3 / WAV / OGG / M4A / FLAC 自动读取曲名、艺术家、内嵌封面与歌词（单文件上限 40 MB）。",
 			headerAction: uploadBtn,
 			saveLabel: "保存本地歌单",
-			onSaved: async () => {
+			onSaved: async (updated) => {
+				currentPlaylistData = updated;
+				renderAudioFilesManager();
 				const freshMusic = await request("/api/config/advanced-music").catch(
 					() => null,
 				);
@@ -2740,7 +3136,7 @@ async function renderMediaRoute(generation) {
 			},
 		});
 
-		mountTabbedView("media", settingsSlot, playlistSlot);
+		mountTabbedView("media", settingsSlot, playlistSlot, audioFilesDetails);
 		return;
 	}
 
@@ -2905,12 +3301,17 @@ function renderMediaLibrary() {
 					replaceOne(selection, file.name, replace),
 				),
 			);
-			const remove = button("删除", { style: "danger" });
-			remove.addEventListener("click", () => {
+			const remove = button("删除", { style: "danger", icon: "trash" });
+			remove.addEventListener("click", async () => {
 				if (
-					!window.confirm(
-						`确认删除 ${file.name}？引用了此地址的文章或配置图片可能会失效。`,
-					)
+					!(await confirmDialog(
+						`确认删除图片「${file.name}」？\n引用了此地址的文章或配置图片可能会失效。`,
+						{
+							title: "删除图片素材",
+							confirmLabel: "确认删除",
+							danger: true,
+						},
+					))
 				)
 					return;
 				void withFeedback(async () => {
@@ -3202,7 +3603,7 @@ function createText(kind) {
 			content: `---\npublished: ${published}\n---\n\n`,
 			create: true,
 			dynamic: {
-				published: new Date().toISOString(),
+				published: `${published.replace(" ", "T")}.000Z`,
 				pinned: false,
 				location: "",
 				weather: "",
@@ -3228,12 +3629,23 @@ function createText(kind) {
 	};
 }
 
-function toLocalDatetimeInputValue(isoString) {
+function toDynamicDatetimeInputValue(isoString) {
 	const date = isoString ? new Date(isoString) : new Date();
 	if (!Number.isFinite(date.getTime())) return "";
-	return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-		.toISOString()
-		.slice(0, 16);
+	return date.toISOString().slice(0, 16);
+}
+
+function fromDynamicDatetimeInputValue(rawValue) {
+	const text = String(rawValue ?? "").trim();
+	if (!text) return "";
+	if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(text)) {
+		return `${text}:00.000Z`;
+	}
+	if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(text)) {
+		return `${text}.000Z`;
+	}
+	const parsed = new Date(text);
+	return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : "";
 }
 
 function dynamicForm(data, create) {
@@ -3248,7 +3660,7 @@ function dynamicForm(data, create) {
 	timeInput.type = "datetime-local";
 	timeInput.id = "dynamic-published";
 	timeInput.required = true;
-	timeInput.value = toLocalDatetimeInputValue(data.published);
+	timeInput.value = toDynamicDatetimeInputValue(data.published);
 	timeInput.addEventListener("input", changed);
 	const timeLabel = element("label", "", "发布时间");
 	timeLabel.htmlFor = timeInput.id;
@@ -3293,7 +3705,7 @@ function dynamicForm(data, create) {
 	base.append(grid);
 
 	const snapshot = () => ({
-		published: timeInput.value ? new Date(timeInput.value).toISOString() : "",
+		published: fromDynamicDatetimeInputValue(timeInput.value),
 		location: locInput.value.trim(),
 		weather: weatherInput.value.trim(),
 		pinned: pinInput.checked,
@@ -3530,12 +3942,14 @@ function scrollToDocumentEditor() {
 	});
 }
 
-function closeDocument() {
-	if (!mayLeave()) return;
+async function closeDocument() {
+	if (!(await confirmLeave())) return;
 	state.generation++;
+	onDocumentDirty = undefined;
 	state.document = null;
 	state.dirty = false;
 	renderDocuments();
+	syncRouteHash();
 	const heading = view.querySelector(".document-list h2");
 	if (heading) {
 		heading.tabIndex = -1;
@@ -3548,6 +3962,7 @@ let cachedPagesForDocs = null;
 function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 	cachedPagesForDocs = pagesState;
 	documentCheckpoint = undefined;
+	onDocumentDirty = undefined;
 	const kind = state.page;
 	const current = state.document;
 	const isProject = kind === "projects";
@@ -3570,38 +3985,43 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 	const search = element("input");
 	search.type = "search";
 	search.placeholder = isPost
-		? "搜索标题、文件名或分类…"
+		? "搜索标题、文件名、分类或标签…"
 		: isProject
 			? "按项目名称或文件名搜索…"
 			: "搜索说说内容或文件名…";
 	search.setAttribute("aria-label", `搜索${singular}`);
 
 	let filterControls = null;
+	let refreshFilterCounts = () => {};
 	if (isPost) {
 		const pills = element("div", "filter-pills");
 		const categories = [
 			...new Set(state.files.map((f) => f.category).filter(Boolean)),
 		].sort((a, b) => a.localeCompare(b, "zh-CN"));
 
-		for (const [id, label] of [
-			["all", `全部 (${state.files.length})`],
-			["draft", `草稿 (${state.files.filter((f) => f.draft).length})`],
-			["pinned", `置顶 (${state.files.filter((f) => f.pinned).length})`],
-		]) {
-			const pill = button(label);
+		const filterDefs = [
+			["all", () => `全部 (${state.files.length})`],
+			["draft", () => `草稿 (${state.files.filter((f) => f.draft).length})`],
+			["pinned", () => `置顶 (${state.files.filter((f) => f.pinned).length})`],
+		];
+
+		for (const [id, getLabel] of filterDefs) {
+			const pill = button(getLabel());
 			pill.setAttribute("aria-pressed", String(state.postFilter === id));
 			pill.addEventListener("click", () => {
 				state.postFilter = id;
 				for (const [idx, child] of [...pills.children].entries()) {
-					child.setAttribute(
-						"aria-pressed",
-						String(["all", "draft", "pinned"][idx] === id),
-					);
+					child.setAttribute("aria-pressed", String(filterDefs[idx][0] === id));
 				}
 				renderList();
 			});
 			pills.append(pill);
 		}
+		refreshFilterCounts = () => {
+			for (const [idx, child] of [...pills.children].entries()) {
+				child.textContent = filterDefs[idx][1]();
+			}
+		};
 
 		const controls = [pills];
 		if (categories.length) {
@@ -3627,6 +4047,39 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 		filterControls = element("div", "document-toolbar-filters", ...controls);
 	}
 
+	async function quickTogglePostFlag(file, flagKey, control) {
+		await withFeedback(async () => {
+			const doc = await request(fileApi("posts", file.name));
+			const nextVal = !file[flagKey];
+			await request(fileApi("posts", file.name), {
+				method: "PUT",
+				json: {
+					content: doc.content,
+					revision: doc.revision,
+					create: false,
+					postProperties: { [flagKey]: nextVal },
+				},
+			});
+			file[flagKey] = nextVal;
+			refreshFilterCounts();
+			renderList();
+			const titleText = file.title || file.name;
+			if (flagKey === "pinned") {
+				markSaved(
+					nextVal ? `已置顶「${titleText}」。` : `已取消置顶「${titleText}」。`,
+					{ clearDocDirty: false },
+				);
+			} else {
+				markSaved(
+					nextVal
+						? `已将「${titleText}」设为草稿。`
+						: `已将「${titleText}」设为公开文章。`,
+					{ clearDocDirty: false },
+				);
+			}
+		}, control);
+	}
+
 	const list = element("div", "file-list");
 	function renderList() {
 		const query = search.value.trim().toLowerCase();
@@ -3644,6 +4097,7 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 				file.excerpt,
 				file.category,
 				file.location,
+				...(file.tags ?? []),
 			].some((value) => value?.toLowerCase().includes(query));
 		});
 		const items = visible.map((file) => {
@@ -3651,7 +4105,9 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 				? file.excerpt || file.name
 				: file.title || file.name;
 			const secondaryText = isDynamic
-				? dateFormat.format(new Date(file.published || file.modified))
+				? file.published
+					? dynamicDateFormat.format(new Date(file.published))
+					: dateFormat.format(new Date(file.modified))
 				: file.published
 					? `${file.published} · ${file.name}`
 					: file.title
@@ -3662,6 +4118,11 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 			if (file.draft) metaRow.append(badge("草稿", "warning"));
 			if (isPost && file.category)
 				metaRow.append(badge(file.category, "subtle"));
+			if (isPost && Array.isArray(file.tags)) {
+				for (const tag of file.tags.slice(0, 2)) {
+					metaRow.append(badge(`#${tag}`, "subtle"));
+				}
+			}
 			if ((isPost || isDynamic) && file.location)
 				metaRow.append(badge(file.location, "subtle"));
 			if ((isPost || isDynamic) && file.weather) {
@@ -3674,17 +4135,38 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 					: file.status;
 				if (statusLabel) metaRow.append(badge(statusLabel, "subtle"));
 			}
+
+			const coverSrc =
+				(isPost || isProject) && file.image && file.image !== "api"
+					? previewSrc(file.image)
+					: "";
+			const thumbWrap = element("span", "file-cover-thumb");
+			if (coverSrc) {
+				const img = element("img");
+				img.src = coverSrc;
+				img.alt = "";
+				img.loading = "lazy";
+				img.addEventListener("load", () =>
+					thumbWrap.classList.add("has-image"),
+				);
+				img.addEventListener("error", () => img.remove());
+				thumbWrap.append(img);
+			}
+
 			const name = element(
 				"span",
 				"",
 				element("strong", "file-title", primaryTitle),
 				metaRow,
 			);
-			const item = element("button", "file", name, icon("chevron"));
+			const mainContent = coverSrc
+				? element("span", "file-main", thumbWrap, name)
+				: name;
+			const item = element("button", "file", mainContent, icon("chevron"));
 			item.type = "button";
 			item.setAttribute("aria-pressed", String(file.name === current?.name));
-			item.addEventListener("click", () => {
-				if (!mayLeave() || file.name === current?.name) return;
+			item.addEventListener("click", async () => {
+				if (file.name === current?.name || !(await confirmLeave())) return;
 				const generation = ++state.generation;
 				void withFeedback(async () => {
 					const data = await request(fileApi(kind, file.name));
@@ -3692,6 +4174,7 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 					state.dirty = false;
 					state.document = data;
 					renderDocuments();
+					syncRouteHash();
 					scrollToDocumentEditor();
 					const target = matchMedia("(max-width: 690px)").matches
 						? byId("document-back")
@@ -3702,6 +4185,37 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 					}
 				}, item);
 			});
+
+			if (isPost && !current && !file.name.toLowerCase().endsWith(".mdx")) {
+				const pinBtn = button("", {
+					icon: "pin",
+					style: "file-quick-btn",
+					title: file.pinned ? "取消置顶" : "设为置顶",
+					ariaLabel: `${file.pinned ? "取消置顶" : "置顶"} ${primaryTitle}`,
+				});
+				pinBtn.setAttribute("aria-pressed", String(Boolean(file.pinned)));
+				pinBtn.addEventListener("click", () => {
+					void quickTogglePostFlag(file, "pinned", pinBtn);
+				});
+				const draftBtn = button("", {
+					icon: "eye",
+					style: "file-quick-btn",
+					title: file.draft
+						? "当前为草稿，点击转为公开"
+						: "当前公开，点击转为草稿",
+					ariaLabel: `${file.draft ? "公开文章" : "转为草稿"} ${primaryTitle}`,
+				});
+				draftBtn.setAttribute("aria-pressed", String(!file.draft));
+				draftBtn.addEventListener("click", () => {
+					void quickTogglePostFlag(file, "draft", draftBtn);
+				});
+				return element(
+					"div",
+					"file-row",
+					item,
+					element("div", "file-quick-actions", pinBtn, draftBtn),
+				);
+			}
 			return item;
 		});
 		list.replaceChildren(
@@ -3754,29 +4268,38 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 			if (!draft || !index.isConnected) return;
 			hasNewDraft = true;
 			newDraft.hidden = false;
-			newDraft.addEventListener("click", () => {
-				if (!mayLeave()) return;
+			newDraft.addEventListener("click", async () => {
+				if (!(await confirmLeave())) return;
 				state.generation++;
 				state.document = createText(kind);
 				state.dirty = true;
 				renderDocuments(draft);
+				syncRouteHash();
 				byId("document-back")?.focus();
 			});
 		})
 		.catch(() => {});
 
 	const importMd = button("导入 MD");
-	create.addEventListener("click", () => {
-		if (!mayLeave()) return;
+	create.addEventListener("click", async () => {
+		if (!(await confirmLeave())) return;
 		if (
 			hasNewDraft &&
-			!window.confirm("新建内容将替换此栏目已有的本地新建草稿。继续？")
+			!(await confirmDialog(
+				"新建内容将替换此栏目尚未提交的本地新建草稿，确定继续？",
+				{
+					title: "覆盖本地草稿",
+					confirmLabel: "继续新建",
+					danger: true,
+				},
+			))
 		)
 			return;
 		state.generation++;
 		state.dirty = false;
 		state.document = createText(kind);
 		renderDocuments();
+		syncRouteHash();
 		scrollToDocumentEditor();
 		(isDynamic
 			? byId("document-source")
@@ -3787,11 +4310,18 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 					: byId("document-name")
 		)?.focus({ preventScroll: true });
 	});
-	importMd.addEventListener("click", () => {
-		if (!mayLeave()) return;
+	importMd.addEventListener("click", async () => {
+		if (!(await confirmLeave())) return;
 		if (
 			hasNewDraft &&
-			!window.confirm("导入内容将替换此栏目已有的本地新建草稿。继续？")
+			!(await confirmDialog(
+				"导入内容将替换此栏目尚未提交的本地新建草稿，确定继续？",
+				{
+					title: "覆盖本地草稿",
+					confirmLabel: "继续导入",
+					danger: true,
+				},
+			))
 		)
 			return;
 		chooseLocalFile(".md,text/markdown", (file) =>
@@ -3813,6 +4343,7 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 				}
 				state.dirty = true;
 				renderDocuments();
+				syncRouteHash();
 				checkpointDraft();
 			}, importMd),
 		);
@@ -3832,22 +4363,32 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 	const back = button(`返回${singular}列表`);
 	back.id = "document-back";
 	back.classList.add("document-back");
-	back.addEventListener("click", closeDocument);
+	back.addEventListener("click", () => void closeDocument());
 	if (current) actions.prepend(back);
 
-	const editor = element(
-		"section",
-		"card document-editor",
-		cardHeader(
-			current
-				? current.create
-					? `新建${singular}`
-					: `编辑${singular}`
-				: `${singular}编辑器`,
-			"",
-			current ? actions : pageToggle,
-		),
+	const docDirtyBadge = badge("未保存", "warning");
+	docDirtyBadge.classList.add("card-dirty-badge");
+	docDirtyBadge.hidden = !state.dirty;
+	if (current && !current.readOnly) {
+		onDocumentDirty = () => {
+			docDirtyBadge.hidden = false;
+		};
+	}
+
+	const editorHead = cardHeader(
+		current
+			? current.create
+				? `新建${singular}`
+				: `编辑${singular}`
+			: `${singular}编辑器`,
+		"",
+		current ? actions : pageToggle,
 	);
+	if (current && !current.readOnly) {
+		editorHead.querySelector("h2")?.append(docDirtyBadge);
+	}
+
+	const editor = element("section", "card document-editor", editorHead);
 
 	if (!current) {
 		editor.append(
@@ -3897,6 +4438,7 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 				changed,
 				notify: announce,
 				restored: restored?.postProperties,
+				defaultOpen: Boolean(current.create),
 			});
 		const fields = element(
 			"div",
@@ -3971,17 +4513,29 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 							),
 							element("div", "actions", restore, discard),
 						);
-						restore.addEventListener("click", () => {
+						restore.addEventListener("click", async () => {
 							if (
 								state.dirty &&
-								!window.confirm("将本地草稿载入编辑器并替换当前输入？")
+								!(await confirmDialog(
+									"将本地草稿载入编辑器并替换当前正在输入的内容？",
+									{
+										title: "载入本地草稿",
+										confirmLabel: "载入草稿",
+										danger: true,
+									},
+								))
 							)
 								return;
 							if (
 								conflict &&
-								!window.confirm(
-									"载入旧草稿后请核对内容，再次保存将覆盖当前服务器版本。确定继续？",
-								)
+								!(await confirmDialog(
+									"服务器已有新版本。载入旧草稿后请仔细核对内容，再次保存将覆盖服务器版本。确定继续？",
+									{
+										title: "版本冲突提示",
+										confirmLabel: "仍然载入",
+										danger: true,
+									},
+								))
 							)
 								return;
 							state.dirty = true;
@@ -3989,8 +4543,15 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 							checkpointDraft();
 							byId("document-back")?.focus();
 						});
-						discard.addEventListener("click", () => {
-							if (!window.confirm("删除此设备上暂存的草稿？")) return;
+						discard.addEventListener("click", async () => {
+							if (
+								!(await confirmDialog("删除此设备上暂存的本地草稿？", {
+									title: "丢弃本地草稿",
+									confirmLabel: "删除草稿",
+									danger: true,
+								}))
+							)
+								return;
 							void withFeedback(async () => {
 								await removeDraft(kind, draftKey);
 								panel.remove();
@@ -4003,9 +4564,19 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 		}
 
 		if (!current.create) {
-			const remove = button("删除", { style: "danger" });
-			remove.addEventListener("click", () => {
-				if (!window.confirm(`确认永久删除 ${current.name}？`)) return;
+			const remove = button("删除", { style: "danger", icon: "trash" });
+			remove.addEventListener("click", async () => {
+				if (
+					!(await confirmDialog(
+						`确认永久删除${singular}「${current.name}」？此操作不可撤销。`,
+						{
+							title: `删除${singular}`,
+							confirmLabel: "永久删除",
+							danger: true,
+						},
+					))
+				)
+					return;
 				void withFeedback(async () => {
 					const generation = state.generation;
 					await request(fileApi(kind, current.name), {
@@ -4015,7 +4586,9 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 					await removeDraft(kind, draftKey).catch(console.error);
 					if (generation !== state.generation) return;
 					markSaved(`${singular}已删除。`);
-					await navigate(kind, routes[kind].defaultTab ?? "");
+					await navigate(kind, routes[kind].defaultTab ?? "", false, {
+						skipConfirm: true,
+					});
 				}, remove);
 			});
 			footer.append(remove);
@@ -4082,7 +4655,11 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 					const freshFiles = await request(`/api/files?kind=${kind}`).catch(
 						() => null,
 					);
-					if (freshFiles && generation === state.generation) {
+					if (generation !== state.generation) {
+						await cleanup.catch(console.error);
+						return;
+					}
+					if (freshFiles) {
 						state.files = freshFiles;
 					} else if (current.create) {
 						state.files = [
@@ -4095,6 +4672,7 @@ function renderDocuments(restored, pagesState = cachedPagesForDocs) {
 						];
 					}
 					renderDocuments();
+					syncRouteHash(true);
 					view
 						.querySelector(".document-editor button[type=submit]")
 						?.focus({ preventScroll: true });
@@ -4193,8 +4771,17 @@ function renderPublish(data, generation) {
 	if (focusedLog) logs.focus({ preventScroll: true });
 	logs.scrollTop = pinBottom ? logs.scrollHeight : oldPosition;
 
-	publish.addEventListener("click", () => {
-		if (!window.confirm("立即构建并发布所有已保存的变更？")) return;
+	publish.addEventListener("click", async () => {
+		if (
+			!(await confirmDialog(
+				"立即构建并发布所有已保存的变更？\n构建将在后台运行，期间仍可正常浏览管理台。",
+				{
+					title: "构建并发布站点",
+					confirmLabel: "开始构建发布",
+				},
+			))
+		)
+			return;
 		void withFeedback(async () => {
 			clearTimeout(publishTimer);
 			publishQuery++;
@@ -4231,12 +4818,74 @@ function enter() {
 			}
 		})
 		.catch(() => {});
-	if (!android) {
-		void navigate("overview");
+	const hashed = parseRouteHash();
+	if (hashed) {
+		void navigate(hashed.page, hashed.tab, false, {
+			openFile: hashed.openFile,
+			subTab: hashed.subTab,
+			replaceHash: true,
+		});
 		return;
 	}
-	void navigate(localStorage.getItem(androidPublishPage) ? "publish" : "posts");
+	if (!android) {
+		void navigate("overview", "", false, { replaceHash: true });
+		return;
+	}
+	void navigate(
+		localStorage.getItem(androidPublishPage) ? "publish" : "posts",
+		"",
+		false,
+		{ replaceHash: true },
+	);
 }
+
+window.addEventListener("hashchange", async () => {
+	if (
+		!state.loaded ||
+		suppressHashEvent ||
+		window.location.hash === lastSyncedHash
+	)
+		return;
+	const revertHash = () => {
+		suppressHashEvent = true;
+		window.location.hash = lastSyncedHash || "#/";
+		queueMicrotask(() => {
+			suppressHashEvent = false;
+		});
+	};
+	const target = parseRouteHash() ?? {
+		page: "overview",
+		tab: "",
+		openFile: "",
+		subTab: "",
+	};
+	const targetTab = target.tab || (routes[target.page]?.defaultTab ?? "");
+	if (
+		target.page === state.page &&
+		targetTab === state.tab &&
+		!target.openFile &&
+		state.document &&
+		["posts", "dynamic", "projects"].includes(state.page)
+	) {
+		if (!(await confirmLeave())) {
+			revertHash();
+			return;
+		}
+		state.generation++;
+		onDocumentDirty = undefined;
+		state.document = null;
+		state.dirty = false;
+		lastSyncedHash = window.location.hash;
+		renderDocuments();
+		return;
+	}
+	const ok = await navigate(target.page, targetTab, true, {
+		openFile: target.openFile,
+		subTab: target.subTab,
+		fromHash: true,
+	});
+	if (!ok) revertHash();
+});
 
 byId("login-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
@@ -4258,12 +4907,13 @@ byId("login-form").addEventListener("submit", async (event) => {
 	}
 });
 
-byId("logout").addEventListener("click", (event) => {
-	if (!mayLeave()) return;
+byId("logout").addEventListener("click", async (event) => {
+	const control = event.currentTarget;
+	if (!(await confirmLeave())) return;
 	void withFeedback(async () => {
 		await request("/api/session", { method: "DELETE" });
 		showSession(false);
-	}, event.currentTarget);
+	}, control);
 });
 
 byId("go-publish").addEventListener(
@@ -4347,6 +4997,406 @@ window.addEventListener("beforeunload", (event) => {
 	}
 });
 
+/* --------------------------------------------------------------------------
+   Global Command & Settings Search Palette (Ctrl+K / Cmd+K)
+   -------------------------------------------------------------------------- */
+const commandCatalog = [
+	{
+		title: "写新文章",
+		subtitle: "快捷动作 · 打开 Markdown 文章编辑器",
+		keywords: "new post article 新建文章 写作 创作",
+		icon: "plus",
+		badge: "动作",
+		run: () => navigate("posts", "list", true, { startNew: true }),
+	},
+	{
+		title: "发一条说说",
+		subtitle: "快捷动作 · 记录日常短文或实况照片",
+		keywords: "new dynamic memo 说说 动态 短文",
+		icon: "bubble",
+		badge: "动作",
+		run: () => navigate("dynamic", "list", true, { startNew: true }),
+	},
+	{
+		title: "新建展示项目",
+		subtitle: "快捷动作 · 添加新的项目卡片与介绍",
+		keywords: "new project 新建项目 作品",
+		icon: "layout",
+		badge: "动作",
+		run: () => navigate("projects", "", true, { startNew: true }),
+	},
+	{
+		title: "发布站点（构建静态页面）",
+		subtitle: "发布站点 · 查看构建日志并上线修改",
+		keywords: "publish build deploy 构建 发布 部署 上线",
+		icon: "publish",
+		badge: "系统",
+		run: () => navigate("publish", "", true),
+	},
+	{
+		title: "切换浅色 / 深色主题",
+		subtitle: "外观 · 切换管理后台亮暗配色",
+		keywords: "dark light theme 暗黑 深色 浅色 配色",
+		icon: "palette",
+		badge: "动作",
+		run: () => toggleTheme(),
+	},
+	{
+		title: "工作台概览",
+		subtitle: "工作台 · 内容统计、最近文章与常用开关",
+		keywords: "overview dashboard home 概览 首页 统计",
+		icon: "overview",
+		badge: "导航",
+		run: () => navigate("overview", "", true),
+	},
+	{
+		title: "文章管理列表",
+		subtitle: "文章 · 检索、置顶、草稿筛选与编辑",
+		keywords: "posts articles list 文章列表 草稿 置顶",
+		icon: "article",
+		badge: "内容",
+		run: () => navigate("posts", "list", true),
+	},
+	{
+		title: "分类 · 标签 · 系列管理",
+		subtitle: "文章 · 批量新建、重命名、合并与系列篇序",
+		keywords: "taxonomy category tags series 分类 标签 系列 篇序",
+		icon: "book",
+		badge: "内容",
+		run: () => navigate("posts", "taxonomy", true),
+	},
+	{
+		title: "文章阅读、代码块与图表设置",
+		subtitle: "文章 · 卡片布局、RSS、随机封面、版权协议、代码高亮、Mermaid",
+		keywords:
+			"reading rss feed cover license expressive code block mermaid plantuml 阅读 排版 封面 版权 代码折叠 高亮",
+		icon: "settings",
+		badge: "设置",
+		run: (q) => navigate("posts", "reading", true, { highlightQuery: q }),
+	},
+	{
+		title: "说说管理与 Memos 同步设置",
+		subtitle: "说说 · 管理本地说说或配置外部 Memos 数据源",
+		keywords: "dynamic memos 说说设置 同步",
+		icon: "bubble",
+		badge: "设置",
+		run: () => navigate("dynamic", "settings", true),
+	},
+	{
+		title: "相册与照片管理",
+		subtitle: "相册 · 批量上传照片、实况照片、封面与密码保护",
+		keywords: "gallery album photos live 照片 相册 瀑布流 加密",
+		icon: "book",
+		badge: "内容",
+		run: () => navigate("gallery", "", true),
+	},
+	{
+		title: "友情链接名录与互换资料",
+		subtitle: "专栏页面 · 管理友链卡片、排序权重与申请须知",
+		keywords: "friends links exchange 友链 友情链接 互换",
+		icon: "users",
+		badge: "专栏",
+		run: () => navigate("pages", "friends", true),
+	},
+	{
+		title: "书签导航分类与网址",
+		subtitle: "专栏页面 · 维护常用书签分组与网站导航",
+		keywords: "booknav bookmarks 书签 网址导航",
+		icon: "link",
+		badge: "专栏",
+		run: () => navigate("pages", "booknav", true),
+	},
+	{
+		title: "关于页 (about.md)",
+		subtitle: "专栏页面 · 编辑个人介绍与站点故事",
+		keywords: "about 关于页 个人介绍",
+		icon: "article",
+		badge: "专栏",
+		run: () => navigate("pages", "spec", true, { subTab: "about" }),
+	},
+	{
+		title: "留言板 (guestbook.md)",
+		subtitle: "专栏页面 · 编辑留言板顶部欢迎语与开关",
+		keywords: "guestbook 留言板",
+		icon: "bubble",
+		badge: "专栏",
+		run: () => navigate("pages", "spec", true, { subTab: "guestbook" }),
+	},
+	{
+		title: "打赏赞助与收款码",
+		subtitle: "专栏页面 · 微信/支付宝收款码、爱发电与赞助名单",
+		keywords: "sponsor donate qrcode 打赏 赞助 收款码 爱发电",
+		icon: "heart",
+		badge: "专栏",
+		run: () => navigate("pages", "sponsor", true),
+	},
+	{
+		title: "追番与收藏（Bilibili / Bangumi / VNDB / MAL）",
+		subtitle: "专栏页面 · 配置各平台 UID、封面缓存与 NSFW 过滤",
+		keywords:
+			"collections anime bilibili bangumi vndb myanimelist mal 追番 番组 视觉小说 收藏",
+		icon: "sparkle",
+		badge: "专栏",
+		run: (q) => navigate("pages", "collections", true, { highlightQuery: q }),
+	},
+	{
+		title: "图片素材库",
+		subtitle: "媒体库 · 上传、搜索、替换与复制 Markdown 图片链接",
+		keywords: "media images uploads 图片库 素材 上传",
+		icon: "image",
+		badge: "媒体",
+		run: () => navigate("media", "images", true),
+	},
+	{
+		title: "音乐播放器与本地歌单",
+		subtitle: "媒体库 · 上传 MP3/FLAC 自动解析歌词封面，或配置 Meting 歌单",
+		keywords: "music audio playlist meting lrc netease 音乐 歌单 播放器 歌词",
+		icon: "music",
+		badge: "媒体",
+		run: () => navigate("media", "music", true),
+	},
+	{
+		title: "站点基础资料、作者头像与社交链接",
+		subtitle:
+			"外观与设置 · 站名、域名、SEO 关键词、Favicon、作者昵称签名、页面总开关",
+		keywords:
+			"site profile author seo favicon social timezone 站点名称 域名 关键词 头像 昵称 社交 时区 页面开关",
+		icon: "users",
+		badge: "设置",
+		run: (q) => navigate("settings", "site", true, { highlightQuery: q }),
+	},
+	{
+		title: "主题配色、页面宽度与站点字体",
+		subtitle: "外观与设置 · 全局主题色 RGB、卡片边框、字体库与子集化",
+		keywords:
+			"theme color font typography card border 主题色 配色 字体 卡片宽度",
+		icon: "palette",
+		badge: "设置",
+		run: (q) => navigate("settings", "theme", true, { highlightQuery: q }),
+	},
+	{
+		title: "首页横幅、壁纸模式与水波纹动效",
+		subtitle: "外观与设置 · 横幅/全屏/透明壁纸、轮播、背景视频与打字机标语",
+		keywords:
+			"wallpaper banner fullscreen waves typewriter 壁纸 横幅 全屏 水波纹 打字机 视频",
+		icon: "image",
+		badge: "设置",
+		run: (q) => navigate("settings", "wallpaper", true, { highlightQuery: q }),
+	},
+	{
+		title: "导航栏菜单、Logo 与自定义页脚（备案号）",
+		subtitle: "外观与设置 · 顶部菜单链接、站内搜索、Logo 与 FooterConfig.html",
+		keywords:
+			"navbar menu logo search footer icp 导航栏 菜单 搜索 页脚 备案号 HTML",
+		icon: "pages",
+		badge: "设置",
+		run: (q) => navigate("settings", "navigation", true, { highlightQuery: q }),
+	},
+	{
+		title: "侧边栏布局、小组件与站点公告",
+		subtitle: "外观与设置 · 单/双侧栏编排、目录/日历/统计组件与公告内容",
+		keywords:
+			"sidebar widgets announcement calendar toc 侧边栏 小组件 公告 日历 目录",
+		icon: "layout",
+		badge: "设置",
+		run: (q) => navigate("settings", "sidebar", true, { highlightQuery: q }),
+	},
+	{
+		title: "评论系统、访问统计、樱花特效与看板娘",
+		subtitle:
+			"外观与设置 · Twikoo/Waline/Artalk/Giscus/Disqus、Umami/Clarity/GA、Live2D/Spine、图片优化",
+		keywords:
+			"comments giscus twikoo waline artalk disqus analytics umami clarity google 51la sakura live2d spine pio webp avif 评论 统计 樱花 看板娘 访客面板 防盗链",
+		icon: "sparkle",
+		badge: "设置",
+		run: (q) =>
+			navigate("settings", "integrations", true, { highlightQuery: q }),
+	},
+];
+
+function setupCommandPalette() {
+	const dialog = byId("command-dialog");
+	const input = byId("command-input");
+	const closeBtn = byId("command-close");
+	const resultsEl = byId("command-results");
+	const triggerBtn = byId("open-command");
+	if (!dialog || !input || !resultsEl) return;
+
+	let activeIndex = 0;
+	let currentItems = [];
+
+	function buildItems(rawQuery) {
+		const q = rawQuery.trim().toLowerCase();
+		const tokens = q ? q.split(/\s+/) : [];
+		const dynamicDocItems = [];
+		if (
+			q &&
+			state.files.length &&
+			["posts", "dynamic", "projects"].includes(state.page)
+		) {
+			const pageKind = state.page;
+			const kindLabel =
+				pageKind === "posts"
+					? "文章"
+					: pageKind === "projects"
+						? "项目"
+						: "说说";
+			for (const file of state.files) {
+				const titleText = file.title || file.excerpt || file.name;
+				const hay =
+					`${titleText} ${file.name} ${file.category || ""}`.toLowerCase();
+				if (tokens.every((t) => hay.includes(t))) {
+					dynamicDocItems.push({
+						title: titleText,
+						subtitle: `当前${kindLabel} · ${file.name}`,
+						icon: "article",
+						badge: kindLabel,
+						run: () =>
+							navigate(pageKind, routes[pageKind].defaultTab ?? "", true, {
+								openFile: file.name,
+							}),
+					});
+					if (dynamicDocItems.length >= 6) break;
+				}
+			}
+		}
+
+		const matchedCatalog = commandCatalog.filter((entry) => {
+			if (!tokens.length) return true;
+			const hay =
+				`${entry.title} ${entry.subtitle} ${entry.keywords}`.toLowerCase();
+			return tokens.every((t) => hay.includes(t));
+		});
+		return [...dynamicDocItems, ...matchedCatalog];
+	}
+
+	function executeItem(item) {
+		const rawQ = input.value.trim();
+		dialog.close();
+		void item.run(rawQ);
+	}
+
+	function syncSelection() {
+		for (const [idx, node] of [...resultsEl.children].entries()) {
+			const selected = idx === activeIndex;
+			node.setAttribute("aria-selected", String(selected));
+			if (selected) {
+				input.setAttribute("aria-activedescendant", node.id);
+				node.scrollIntoView({ block: "nearest" });
+			}
+		}
+	}
+
+	function paint() {
+		currentItems = buildItems(input.value);
+		activeIndex = 0;
+		if (!currentItems.length) {
+			input.removeAttribute("aria-activedescendant");
+			resultsEl.replaceChildren(
+				element("p", "empty", "没有找到匹配的功能或配置项。"),
+			);
+			return;
+		}
+		resultsEl.replaceChildren(
+			...currentItems.map((item, idx) => {
+				const row = element(
+					"button",
+					"command-item",
+					element(
+						"span",
+						"command-item-main",
+						icon(item.icon || "arrow"),
+						element(
+							"span",
+							"command-item-text",
+							element("strong", "", item.title),
+							element("small", "", item.subtitle),
+						),
+					),
+					badge(item.badge, "subtle"),
+				);
+				row.type = "button";
+				row.id = `command-option-${idx}`;
+				row.setAttribute("role", "option");
+				row.setAttribute("aria-selected", String(idx === 0));
+				row.tabIndex = -1;
+				row.addEventListener("mouseenter", () => {
+					activeIndex = idx;
+					syncSelection();
+				});
+				row.addEventListener("click", () => executeItem(item));
+				return row;
+			}),
+		);
+		input.setAttribute("aria-activedescendant", "command-option-0");
+	}
+
+	function openPalette() {
+		if (!state.loaded) return;
+		if (dialog.open) {
+			input.focus();
+			input.select();
+			return;
+		}
+		input.value = "";
+		paint();
+		dialog.showModal();
+		input.setAttribute("aria-expanded", "true");
+		input.focus();
+	}
+
+	triggerBtn?.addEventListener("click", openPalette);
+	closeBtn?.addEventListener("click", () => dialog.close());
+	dialog.addEventListener("close", () => {
+		input.setAttribute("aria-expanded", "false");
+	});
+	dialog.addEventListener("click", (event) => {
+		if (event.target === dialog) dialog.close();
+	});
+	input.addEventListener("input", paint);
+	dialog.addEventListener("keydown", (event) => {
+		if (event.target !== input || event.isComposing || !currentItems.length)
+			return;
+		if (event.key === "ArrowDown") {
+			event.preventDefault();
+			activeIndex = (activeIndex + 1) % currentItems.length;
+			syncSelection();
+		} else if (event.key === "ArrowUp") {
+			event.preventDefault();
+			activeIndex =
+				(activeIndex - 1 + currentItems.length) % currentItems.length;
+			syncSelection();
+		} else if (event.key === "Enter") {
+			event.preventDefault();
+			const chosen = currentItems[activeIndex];
+			if (chosen) executeItem(chosen);
+		}
+	});
+
+	document.addEventListener("keydown", (event) => {
+		if (
+			!state.loaded ||
+			!(event.ctrlKey || event.metaKey) ||
+			event.altKey ||
+			event.shiftKey ||
+			event.key.toLowerCase() !== "k"
+		)
+			return;
+		if (
+			event.target?.closest?.(".md-editor") &&
+			event.target.tagName === "TEXTAREA" &&
+			!event.target.readOnly
+		)
+			return;
+		const openModal = document.querySelector("dialog[open]");
+		if (openModal && openModal !== dialog) return;
+		event.preventDefault();
+		if (dialog.open) dialog.close();
+		else openPalette();
+	});
+}
+setupCommandPalette();
+
 document.addEventListener("keydown", (event) => {
 	if (
 		!state.loaded ||
@@ -4397,7 +5447,7 @@ if (android) {
 			state.document &&
 			["posts", "dynamic", "projects"].includes(state.page)
 		) {
-			closeDocument();
+			void closeDocument();
 			return true;
 		}
 		const defaultTab = routes[state.page]?.defaultTab ?? "";

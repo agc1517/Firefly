@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -125,11 +125,18 @@ const staticFiles = new Map([
 		"/location-weather.js",
 		["admin/public/location-weather.js", "text/javascript; charset=utf-8"],
 	],
-	[
-		"/banner.avif",
-		["src/assets/images/DesktopWallpaper/d1.avif", "image/avif"],
-	],
 ]);
+const bannerDir = "src/assets/images/DesktopWallpaper";
+const bannerTypes = {
+	".avif": "image/avif",
+	".webp": "image/webp",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png": "image/png",
+};
+const fallbackBannerSvg = Buffer.from(
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#1e293b"/></linearGradient></defs><rect width="1200" height="320" fill="url(#g)"/></svg>',
+);
 const iconPaths = [
 	"public/favicon/yosora-32.png",
 	"public/favicon/firefly-32.png",
@@ -426,13 +433,21 @@ async function write(action) {
 	}
 }
 
+const calloutTitles = {
+	note: "提示",
+	tip: "技巧",
+	important: "重要",
+	warning: "注意",
+	caution: "警告",
+};
+
 function markdownPreview(content) {
 	if (
 		typeof content !== "string" ||
 		Buffer.byteLength(content) > 2 * 1024 * 1024
 	)
 		throw new RequestError(400, "Markdown 内容最多支持 2 MB。");
-	return sanitizeHtml(marked.parse(content), {
+	const clean = sanitizeHtml(marked.parse(content), {
 		allowedTags: [
 			...sanitizeHtml.defaults.allowedTags,
 			"img",
@@ -466,7 +481,25 @@ function markdownPreview(content) {
 				if (motion) attributes.src = `/api/motion-photo?id=${motion}`;
 				else if (src.startsWith("/assets/uploads/")) {
 					try {
-						attributes.src = `/api/media?${new URLSearchParams({ name: decodeURIComponent(src.slice(16)) })}`;
+						const name = src
+							.slice(16)
+							.split("/")
+							.map(decodeURIComponent)
+							.join("/");
+						attributes.src = `/api/media?${new URLSearchParams({ name })}`;
+					} catch {
+						delete attributes.src;
+					}
+				} else if (src.startsWith("/gallery/")) {
+					try {
+						const [, , albumId, photoName, ...rest] = src
+							.split("/")
+							.map(decodeURIComponent);
+						if (albumId && photoName && !rest.length) {
+							attributes.src = `/api/album-photo?${new URLSearchParams({ album: albumId, name: photoName })}`;
+						} else {
+							delete attributes.src;
+						}
 					} catch {
 						delete attributes.src;
 					}
@@ -475,6 +508,22 @@ function markdownPreview(content) {
 			},
 		},
 	});
+	return clean.replace(
+		/<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\r\n<]*))?(?:\r?\n|<br\s*\/?>)?([\s\S]*?)<\/blockquote>/gi,
+		(_, rawType, customTitle, inner) => {
+			const kind = rawType.toLowerCase();
+			const title =
+				(customTitle ?? "").trim() || calloutTitles[kind] || rawType;
+			const bodyHtml = inner.trim();
+			const wrappedBody =
+				!bodyHtml || bodyHtml === "</p>"
+					? ""
+					: bodyHtml.startsWith("</p>")
+						? bodyHtml.slice(4)
+						: `<p>${bodyHtml}`;
+			return `<div class="md-callout md-callout-${kind}"><p class="md-callout-title">${title}</p>${wrappedBody}</div>`;
+		},
+	);
 }
 
 async function serve(request, response) {
@@ -502,6 +551,26 @@ async function serve(request, response) {
 			if (data) return binary(response, data, "image/png");
 		}
 		throw new RequestError(404, "找不到资源。");
+	}
+	if (method === "GET" && pathname === "/banner.avif") {
+		const preferred = await readFile(
+			path.join(workspace, bannerDir, "d1.avif"),
+		).catch((error) => {
+			if (error.code !== "ENOENT") throw error;
+		});
+		if (preferred) return binary(response, preferred, "image/avif");
+		const entries = await readdir(path.join(workspace, bannerDir)).catch(
+			() => [],
+		);
+		for (const entry of entries.sort()) {
+			const ext = path.extname(entry).toLowerCase();
+			if (!Object.hasOwn(bannerTypes, ext)) continue;
+			const data = await readFile(path.join(workspace, bannerDir, entry)).catch(
+				() => null,
+			);
+			if (data) return binary(response, data, bannerTypes[ext]);
+		}
+		return binary(response, fallbackBannerSvg, "image/svg+xml");
 	}
 
 	const session = token(request);

@@ -4,7 +4,7 @@ import {
 } from "./location-weather.js";
 import { splitDocument } from "./markdown-editor.js";
 import { createImageFieldControl } from "./media-picker.js";
-import { button, element, help } from "./ui.js";
+import { badge, button, element, help } from "./ui.js";
 
 export const taxonomyLabels = {
 	series: "系列",
@@ -142,7 +142,7 @@ function taxonomyPicker(key, initial, options, update) {
 
 export function postPropertiesEditor(
 	source,
-	{ request, changed, notify, restored },
+	{ request, changed, notify, restored, defaultOpen = true },
 ) {
 	let edits = { ...restored };
 	const structured = element("div", "fields post-fields");
@@ -156,16 +156,27 @@ export function postPropertiesEditor(
 	status.setAttribute("role", "status");
 	const switchMode = button("编辑 YAML");
 	switchMode.disabled = true;
+	const summaryPills = element("span", "post-properties-pills");
+	const summaryEl = element(
+		"summary",
+		"",
+		element(
+			"span",
+			"post-properties-head",
+			element("span", "", "文档属性"),
+			summaryPills,
+		),
+	);
 	const wrapper = element(
 		"details",
 		"post-properties",
-		element("summary", "", "文档属性"),
+		summaryEl,
 		structured,
 		rawField,
 		element("div", "actions", switchMode),
 		status,
 	);
-	wrapper.open = true;
+	wrapper.open = Boolean(defaultOpen || Object.keys(edits).length > 0);
 	wrapper.addEventListener(
 		"invalid",
 		() => {
@@ -184,10 +195,37 @@ export function postPropertiesEditor(
 			json: { content: source.value, properties },
 		});
 
+	function currentVal(key) {
+		return Object.hasOwn(edits, key) ? edits[key] : values[key];
+	}
+
+	function syncSummaryPills() {
+		if (rawMode) {
+			summaryPills.replaceChildren(badge("YAML 模式", "subtle"));
+			return;
+		}
+		const pills = [];
+		if (currentVal("draft")) pills.push(badge("草稿", "warning"));
+		else pills.push(badge("公开", "accent"));
+		if (currentVal("pinned")) pills.push(badge("置顶", "accent"));
+		const pub = currentVal("published");
+		if (pub) pills.push(badge(pub, "subtle"));
+		const cat = currentVal("category");
+		if (cat) pills.push(badge(cat, "subtle"));
+		const ser = currentVal("series");
+		if (ser) pills.push(badge(`系列：${ser}`, "subtle"));
+		const tags = currentVal("tags");
+		if (Array.isArray(tags) && tags.length) {
+			pills.push(badge(`${tags.length} 个标签`, "subtle"));
+		}
+		summaryPills.replaceChildren(...pills);
+	}
+
 	function update(key, value) {
 		const initial = values[key];
 		if (JSON.stringify(value) === JSON.stringify(initial)) delete edits[key];
 		else edits[key] = value;
+		syncSummaryPills();
 		changed();
 	}
 	function renderFields() {
@@ -356,7 +394,11 @@ export function postPropertiesEditor(
 			control.disabled = active;
 		rawField.hidden = !active;
 		switchMode.textContent = active ? "返回属性表单" : "编辑 YAML";
-		if (active) raw.value = source.attributes;
+		if (active) {
+			wrapper.open = true;
+			raw.value = source.attributes;
+		}
+		syncSummaryPills();
 	}
 	raw.addEventListener("input", () => {
 		titleEdited = true;
@@ -400,6 +442,7 @@ export function postPropertiesEditor(
 				throw new Error("TOML 文件头可在原文中编辑。");
 			if (taxonomy.status === "fulfilled") options = taxonomy.value;
 			renderFields();
+			syncSummaryPills();
 			status.textContent =
 				taxonomy.status === "rejected"
 					? `可选项加载失败：${taxonomy.reason.message}`

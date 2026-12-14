@@ -8,6 +8,7 @@ import {
 	badge,
 	button,
 	cardHeader,
+	confirmDialog,
 	element,
 	help,
 	icon,
@@ -186,8 +187,8 @@ export function galleryManager(
 			);
 			row.type = "button";
 			row.setAttribute("aria-pressed", String(entry.id === album?.id));
-			row.addEventListener("click", () => {
-				if (busy || entry.id === album?.id || !mayLeave()) return;
+			row.addEventListener("click", async () => {
+				if (busy || entry.id === album?.id || !(await mayLeave())) return;
 				void open(entry.id);
 			});
 			return row;
@@ -235,6 +236,13 @@ export function galleryManager(
 		const controls = element("div", "card-body fields");
 		const initialValues = {};
 		const inputs = {};
+		const dirtyBadge = badge("未保存", "warning");
+		dirtyBadge.classList.add("card-dirty-badge");
+		dirtyBadge.hidden = true;
+		const onFieldInput = () => {
+			dirtyBadge.hidden = false;
+			changed();
+		};
 		let albumWeatherControl = null;
 		const definitions = creating
 			? [
@@ -261,7 +269,7 @@ export function galleryManager(
 			caption.htmlFor = input.id;
 			initialValues[key] = input.value;
 			inputs[key] = input;
-			input.addEventListener("input", changed);
+			input.addEventListener("input", onFieldInput);
 			const wide =
 				(kind === "textarea" && key === "description") || key === "cover";
 			let controlNode = input;
@@ -291,7 +299,7 @@ export function galleryManager(
 		passwordInput.placeholder = entry?.protected
 			? "留空保持原密码不变，输入新密码可替换"
 			: "留空为公开相册，填写后需密码访问";
-		passwordInput.addEventListener("input", changed);
+		passwordInput.addEventListener("input", onFieldInput);
 		const passwordLabel = element(
 			"label",
 			"",
@@ -305,7 +313,7 @@ export function galleryManager(
 		hintInput.value = entry?.passwordHint ?? "";
 		hintInput.disabled = entry?.locked.includes("passwordHint") ?? false;
 		hintInput.placeholder = "密码输入错误时显示的提示语（可选）";
-		hintInput.addEventListener("input", changed);
+		hintInput.addEventListener("input", onFieldInput);
 		initialValues.passwordHint = hintInput.value;
 		inputs.passwordHint = hintInput;
 		const hintLabel = element("label", "", "密码提示");
@@ -324,7 +332,7 @@ export function galleryManager(
 			clearPasswordCheckbox.addEventListener("change", () => {
 				passwordInput.disabled = clearPasswordCheckbox.checked;
 				if (clearPasswordCheckbox.checked) passwordInput.value = "";
-				changed();
+				onFieldInput();
 			});
 			controls.append(
 				element(
@@ -347,14 +355,17 @@ export function galleryManager(
 		});
 		const actions = element("footer", "card-foot", submit);
 		if (!creating) {
-			const remove = button("移除相册", { style: "danger" });
-			remove.addEventListener("click", () => {
+			const remove = button("移除相册", { style: "danger", icon: "trash" });
+			remove.addEventListener("click", async () => {
 				if (
-					!window.confirm(
-						"从博客相册列表移除「" +
-							entry.name +
-							"」？照片文件会留在服务器上。",
-					)
+					!(await confirmDialog(
+						`从博客相册列表移除「${entry.name || entry.id}」？\n照片原文件仍会保留在服务器目录中。`,
+						{
+							title: "移除相册",
+							confirmLabel: "移除相册",
+							danger: true,
+						},
+					))
 				)
 					return;
 				void run(remove, async () => {
@@ -370,14 +381,12 @@ export function galleryManager(
 			});
 			actions.prepend(remove);
 		}
-		form.append(
-			cardHeader(
-				creating ? "新建相册" : "相册资料",
-				entry?.protected ? "此相册已设置访问密码。" : "",
-			),
-			controls,
-			actions,
+		const headEl = cardHeader(
+			creating ? "新建相册" : "相册资料",
+			entry?.protected ? "此相册已设置访问密码。" : "",
 		);
+		headEl.querySelector("h2")?.append(dirtyBadge);
+		form.append(headEl, controls, actions);
 		form.addEventListener("submit", (event) => {
 			event.preventDefault();
 			void run(submit, async () => {
@@ -442,8 +451,8 @@ export function galleryManager(
 		if (catalog.albums.length) void open(catalog.albums[0].id);
 	}
 
-	add.addEventListener("click", () => {
-		if (busy || !mayLeave()) return;
+	add.addEventListener("click", async () => {
+		if (busy || !(await mayLeave())) return;
 		generation++;
 		clean();
 		displayError();
@@ -548,15 +557,21 @@ export function galleryManager(
 				const remove = button(photo.remote ? "移除" : "删除照片", {
 					style: "danger",
 				});
-				remove.addEventListener("click", () => {
+				remove.addEventListener("click", async () => {
 					if (
-						!window.confirm(
+						!(await confirmDialog(
 							photo.motion
 								? "从这个相册移除实况照片？"
 								: photo.remote
-									? "移除这个图片链接？"
-									: `永久删除照片「${label}」？`,
-						)
+									? "移除这个外链图片地址？"
+									: `永久删除照片「${label}」？此操作不可撤销。`,
+							{
+								title: photo.remote || photo.motion ? "移除照片" : "删除照片",
+								confirmLabel:
+									photo.remote || photo.motion ? "确认移除" : "永久删除",
+								danger: true,
+							},
+						))
 					)
 						return;
 					void run(remove, async () => {
@@ -695,8 +710,8 @@ export function galleryManager(
 	}
 
 	home();
-	root.resetAlbumView = () => {
-		if (busy || !mayLeave()) return;
+	root.resetAlbumView = async () => {
+		if (busy || !(await mayLeave())) return;
 		home();
 	};
 	return root;
